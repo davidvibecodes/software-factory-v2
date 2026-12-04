@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { AgentProvider } from "./agent.js";
+import type { AgentProvider, RunKind } from "./agent.js";
 import { claimIssue, parseBlockedBy, selectNextIssue } from "./claim.js";
 import type { Clock } from "./clock.js";
 import { FACTORY_MARKER } from "./factory-comment.js";
@@ -9,6 +9,7 @@ import type { Host } from "./host.js";
 import { interrupt, type ReleaseCause } from "./interrupt.js";
 import { needsInfo } from "./outcomes.js";
 import { newProgress } from "./progress.js";
+import { postReport, renderReport } from "./report.js";
 import { branchFor, runIssue, type IssueOutcome } from "./run-issue.js";
 import { readRunOutput } from "./run-output.js";
 import type { IssueState, StateStore } from "./state.js";
@@ -24,6 +25,12 @@ export interface SessionDeps {
   host: Host;
   workspaceFor: (issueNumber: number) => WorkspacePort;
   redact: (text: string) => string;
+  logs?: {
+    deleteOld(): Promise<void>;
+    raw(issueNumber: number, kind: RunKind, lines: string[]): Promise<void>;
+  };
+  print?: (line: string) => void; // one line per step
+  saveReport?: (text: string) => Promise<void>;
 }
 
 export interface SessionOptions {
@@ -38,6 +45,10 @@ export interface SessionOptions {
 export interface SessionReport {
   stopped: string;
   issues: { number: number; outcome: IssueOutcome["kind"] | "skipped"; reason?: string; dropped: string[] }[];
+  savedWork: number[];
+  runs: { issue: number; kind: RunKind; tokens: number | undefined }[];
+  windows: { start: Record<string, number>; end: Record<string, number> };
+  text: string; // the rendered report, with secrets removed
 }
 
 // An issue's text and comments, ignoring the factory's own comments.
@@ -62,16 +73,42 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
   await state.write(first);
 
   let weeklyUse = options.weeklyUse;
-  // Every run's output is watched for the weekly figure, which only appears after a Claude call.
+  const print = deps.print ?? (() => {});
+  const report: SessionReport = {
+    stopped: "",
+    issues: [],
+    savedWork: [],
+    runs: [],
+    windows: { start: {}, end: {} },
+    text: "",
+  };
+  const record = (entry: SessionReport["issues"][number]): void => {
+    report.issues.push(entry);
+    print(`#${entry.number}: ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ""}`);
+  };
+
+  // Every run is cleaned up after, logged, and watched for the usage figures a Claude call reports.
   const agent: AgentProvider = {
-    run: async (...args) => {
-      const result = await deps.agent.run(...args);
-      weeklyUse = readRunOutput(result.output).weeklyUse ?? weeklyUse;
+    run: async (n, workingCopy, kind = "implement", resume) => {
+      print(`#${n}: ${kind} run`);
+      let result;
+      try {
+        result = await deps.agent.run(n, workingCopy, kind, resume);
+      } finally {
+        await host.stopTaggedProcesses();
+      }
+      await deps.logs?.raw(n, kind, result.output);
+      const output = readRunOutput(result.output);
+      weeklyUse = output.weeklyUse ?? weeklyUse;
+      for (const [name, used] of Object.entries(output.windows)) {
+        report.windows.start[name] ??= used;
+        report.windows.end[name] = used;
+      }
+      report.runs.push({ issue: n, kind, tokens: output.tokens });
       return result;
     },
   };
 
-  const report: SessionReport = { stopped: "", issues: [] };
   const seen = new Set<number>();
   let claimed = 0;
 
@@ -133,7 +170,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
       if (next.kind === "claimable") return next.issue;
       seen.add(next.issue.number);
       if (next.kind === "needs-info") await needsInfo(gh, next.issue.number, next.reason, { claimed: false });
-      report.issues.push({
+      record({
         number: next.issue.number,
         outcome: next.kind === "needs-info" ? "needs-info" : "skipped",
         reason: next.reason,
@@ -170,7 +207,20 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     return attempt();
   };
 
+  // Saved here and posted to the target. A failure to post never fails the session.
+  const publish = async (): Promise<void> => {
+    report.savedWork = Object.entries((await state.read()).issues)
+      .filter(([, r]) => r.progress?.started)
+      .map(([n]) => Number(n));
+    report.text = deps.redact(renderReport(report));
+    print(report.text);
+    await deps.saveReport?.(report.text);
+    // Only a session that claimed or resumed an issue posts.
+    if (claimed) await postReport(gh, report.text).catch((error) => print(`the report was not posted: ${error}`));
+  };
+
   const loop = async (): Promise<string> => {
+    await deps.logs?.deleteOld();
     await recover();
     for (;;) {
       if (await options.stopRequested?.()) return "stopped by the founder";
@@ -193,12 +243,14 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
       await update(n, (r) => {
         r.claimSha = sha;
         r.founder = options.founder;
+        r.sessionId = options.sessionId;
       });
       if ((await claimIssue(gh, issue, options.founder, sha)) !== "claimed") {
         await update(n, (r) => delete r.claimSha);
         continue;
       }
       claimed++;
+      print(`#${n}: claimed`);
 
       try {
         const stale =
@@ -211,7 +263,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
 
         const outcome = await work(n);
         const reason = "reason" in outcome ? outcome.reason : undefined;
-        report.issues.push({ number: n, outcome: outcome.kind, reason, dropped: outcome.dropped });
+        record({ number: n, outcome: outcome.kind, reason, dropped: outcome.dropped });
         if (outcome.kind === "interrupted" || outcome.kind === "default-branch-red") {
           const cause = outcome.kind === "interrupted" ? outcome.cause : "default-branch-red";
           await interrupt(deps, n, cause);
@@ -221,7 +273,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
         await forget(n);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        report.issues.push({ number: n, outcome: "interrupted", reason, dropped: [] });
+        record({ number: n, outcome: "interrupted", reason, dropped: [] });
         // If GitHub cannot be reached, the next start recovers the release.
         await interrupt(deps, n, "error").catch(() => {});
         return CAUSE_TEXT.error;
@@ -231,6 +283,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
 
   try {
     report.stopped = await loop();
+    await publish();
     return report;
   } finally {
     const local = await state.read();

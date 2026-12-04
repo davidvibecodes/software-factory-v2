@@ -5,6 +5,7 @@ import type { Progress } from "./progress.js";
 export interface IssueState {
   claimSha?: string; // set while this laptop holds the claim
   founder?: string;
+  sessionId?: string; // of the claiming session, which also names its merge lock
   textHash: string;
   interruptions: number; // counted ones only
   pendingCause?: string; // an interruption already counted whose release has not reached GitHub

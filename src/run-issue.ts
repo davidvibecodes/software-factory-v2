@@ -1,6 +1,7 @@
 import type { RunKind } from "./agent.js";
 import { agentRun, type InterruptCause } from "./agent-run.js";
 import type { GitHubPort } from "./github.js";
+import { factoryComment } from "./factory-comment.js";
 import { filteredIssueText } from "./issue-text.js";
 import { mergeFlow, type MergeDeps, type MergeOutcome } from "./merge-flow.js";
 import { needsInfo, readyForHuman } from "./outcomes.js";
@@ -97,8 +98,8 @@ export async function runIssue(
     if (progress.reviewPosted || (!review?.summary && !review?.inline?.length)) return;
     await gh.reviewPr(
       pr,
-      redact(review.summary ?? ""),
-      (review.inline ?? []).map((c) => ({ ...c, body: redact(c.body) })),
+      factoryComment(redact(review.summary ?? "")),
+      (review.inline ?? []).map((c) => ({ ...c, body: factoryComment(redact(c.body)) })),
     );
     progress.reviewPosted = true;
     await save();

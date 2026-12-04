@@ -22,6 +22,7 @@ export class FakeGitHub implements GitHubPort {
   baseScript: string[] = []; // successive answers for the default branch head
   private base = "base-1";
   readonly closedPrs: number[] = [];
+  readonly titles = new Map<number, string>();
   writerPrs: { issue: number; branch: string }[] = [];
   private readonly claimCommits = new Map<string, ClaimInfo>();
   private readonly lockCommits = new Map<string, LockInfo>();
@@ -160,6 +161,20 @@ export class FakeGitHub implements GitHubPort {
 
   async reviewPr(pr: number, summary: string, inline: InlineComment[]): Promise<void> {
     this.reviews.push({ pr, summary, inline: structuredClone(inline) });
+  }
+
+  async findIssueByTitle(title: string): Promise<number | null> {
+    return [...this.titles].find(([n, t]) => t === title && this.issues.get(n)?.state === "open")?.[0] ?? null;
+  }
+
+  async createIssue(title: string, body: string): Promise<number> {
+    const number = Math.max(0, ...this.issues.keys()) + 1000;
+    this.add({
+      number, body, state: "open", stateReason: null, labels: [], assignees: [],
+      authorPermission: "write", blockedBy: [], comments: [],
+    });
+    this.titles.set(number, title);
+    return number;
   }
 
   // Test helper: a new issue appears.

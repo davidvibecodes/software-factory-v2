@@ -1,5 +1,6 @@
 import type { InterruptCause } from "./agent-run.js";
 import type { GitHubPort } from "./github.js";
+import { releaseMergeLockOf } from "./merge-lock.js";
 import { claimRef, readyForHuman } from "./outcomes.js";
 import { requeue } from "./release.js";
 import { branchFor, ensureDraftPr } from "./run-issue.js";
@@ -32,6 +33,7 @@ export async function interrupt(deps: InterruptDeps, issueNumber: number, cause:
     await state.write(local);
   }
 
+  if (record.sessionId) await releaseMergeLockOf(gh, record.sessionId);
   const founder = record.founder!;
   const ours = (await gh.readRef(claimRef(issueNumber))) === record.claimSha;
   const open = (await gh.getIssue(issueNumber)).state === "open";

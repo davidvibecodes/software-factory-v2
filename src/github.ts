@@ -60,6 +60,8 @@ export interface GitHubPort {
   createClaimCommit(info: ClaimInfo): Promise<string>;
   readClaimCommit(sha: string): Promise<ClaimInfo>;
   closePr(pr: number): Promise<void>; // keeps the branch
+  findIssueByTitle(title: string): Promise<number | null>; // open issues only
+  createIssue(title: string, body: string): Promise<number>;
   // One entry for each issue that an open pull request by a writer says it closes.
   openWriterPrCloses(): Promise<{ issue: number; branch: string }[]>;
 

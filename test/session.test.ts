@@ -163,6 +163,7 @@ describe("recovery", () => {
 
   it("stops leftover processes, removes stale git locks and releases at the next start", async () => {
     const h = await died();
+    h.host.cleanups.length = 0; // the dead session's own run cleanup
     await h.start({ maxIssues: 0 });
     expect(h.host.cleanups).toEqual(["processes", "git-locks"]);
     expect(h.gh.refs.size).toBe(0);

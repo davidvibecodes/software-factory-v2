@@ -56,3 +56,11 @@ export async function acquireMergeLock(gh: GitHubPort, clock: Clock, holder: str
     };
   }
 }
+
+// Releases the lock a stopped session left behind, if it still holds it.
+export async function releaseMergeLockOf(gh: GitHubPort, holder: string): Promise<void> {
+  const current = await gh.readRef(MERGE_LOCK_REF);
+  if (current !== null && (await gh.readLockCommit(current)).holder === holder) {
+    await gh.deleteRefIfMatches(MERGE_LOCK_REF, current);
+  }
+}

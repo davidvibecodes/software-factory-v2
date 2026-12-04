@@ -25,7 +25,7 @@ describe("running one claimed issue", () => {
     expect(labelsInReview).toEqual(["agent:review"]);
     expect(ws.created).toBe(true);
     expect(gh.pullRequests).toEqual([{ number: 100, branch: "factory/david/issue-3", body: expect.stringContaining("Closes #3") }]);
-    expect(gh.reviews).toEqual([{ pr: 100, summary: expect.stringContaining("tidy ***"), inline: [{ path: "a.ts", line: 1, body: "*** here" }] }]);
+    expect(gh.reviews).toEqual([{ pr: 100, summary: expect.stringContaining("tidy ***"), inline: [{ path: "a.ts", line: 1, body: expect.stringContaining("*** here") }] }]);
     expect((await gh.getIssue(3)).labels).toEqual([]);
     expect(gh.refs.size).toBe(0);
   });
