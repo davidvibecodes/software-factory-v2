@@ -313,12 +313,20 @@ const running = (session: ReturnType<typeof startFactory>, n: number) =>
 
 const released = (t: Target, n: number): boolean => !claimed(t, n) && hasLabel(t, n, "ready-for-agent");
 
+// Waits, within the release's own time limit, until the claim is gone and the session has let go.
+async function settled(t: Target, n: number): Promise<void> {
+  const state = fileState(join(homedir(), ".software-factory", ...t.repo.split("/"), "state.json"));
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline && !(released(t, n) && !(await state.read()).guard)) await sleep(POLL_MS);
+}
+
 async function interruptionScenario(owner: string, targets: Target[]): Promise<Claim[]> {
   const t = await createTarget(owner, "node");
   targets.push(t);
   const claims: Claim[] = [];
   const stopped = async (what: string, n: number): Promise<void> => {
-    await sleep(15_000);
+    // A release on a signal outlives the terminal and takes several GitHub calls.
+    await settled(t, n);
     claims.push(judge(`${what} releases the claim`, released(t, n)));
     const alive = (await processes.list()).filter((p) => p.tag === t.repo).map((p) => p.pid);
     claims.push(judge(`${what} leaves nothing running`, alive.length === 0, `processes ${alive.join(", ")}`));
