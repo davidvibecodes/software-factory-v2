@@ -1,0 +1,87 @@
+import type { GitHubPort, Issue } from "./github.js";
+
+export type Outcome =
+  | { kind: "none" }
+  | { kind: "claimable"; issue: Issue }
+  | { kind: "needs-info"; issue: Issue; reason: string }
+  | { kind: "skipped"; issue: Issue; reason: string };
+
+const WRITERS = new Set(["admin", "maintain", "write"]);
+const REQUIRED_HEADINGS = ["## What to build", "## Acceptance criteria", "## Seams"];
+
+// Numbers listed under a "## Blocked by" section of the issue body.
+export function parseBlockedBy(body: string): number[] {
+  const match = body.match(/^## Blocked by\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m);
+  if (!match) return [];
+  return [...match[1].matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
+}
+
+// The handoff contract: body headings, and an agent brief from a writer.
+function contractProblem(issue: Issue): string | null {
+  const missing = REQUIRED_HEADINGS.filter((h) => !issue.body.includes(h));
+  if (missing.length) return `body is missing ${missing.join(", ")}`;
+  const brief = issue.comments.some((c) => WRITERS.has(c.authorPermission) && c.body.includes("Agent Brief"));
+  if (!brief) return "no Agent Brief comment from a user with write access";
+  return null;
+}
+
+export interface SelectOptions {
+  // Issues that an open pull request by a writer says it closes.
+  closedByOpenWriterPr: Set<number>;
+}
+
+// Returns the next issue the session may claim, in queue order (lowest number first).
+export async function selectNextIssue(gh: GitHubPort, opts: SelectOptions): Promise<Outcome> {
+  const candidates = (await gh.listIssues())
+    .filter((i) => i.state === "open" && i.labels.includes("ready-for-agent") && i.assignees.length === 0)
+    .sort((a, b) => a.number - b.number);
+
+  for (const issue of candidates) {
+    if (opts.closedByOpenWriterPr.has(issue.number)) {
+      return { kind: "skipped", issue, reason: "an open pull request by a writer closes it" };
+    }
+    if (!WRITERS.has(issue.authorPermission)) {
+      return { kind: "needs-info", issue, reason: "author does not have write access" };
+    }
+    const problem = contractProblem(issue);
+    if (problem) return { kind: "needs-info", issue, reason: problem };
+
+    const blockers = [...new Set([...issue.blockedBy, ...parseBlockedBy(issue.body)])];
+    let waiting: string | null = null;
+    let blocked = false;
+    for (const n of blockers) {
+      let blocker: Issue;
+      try {
+        blocker = await gh.getIssue(n);
+      } catch {
+        return { kind: "needs-info", issue, reason: `blocker #${n} cannot be read` };
+      }
+      if (blocker.state === "open") waiting = `waiting on open #${n}`;
+      else if (blocker.stateReason === "not_planned") blocked = true;
+    }
+    if (blocked) return { kind: "skipped", issue, reason: "a blocker was closed as not planned" };
+    if (waiting) continue;
+    return { kind: "claimable", issue };
+  }
+  return { kind: "none" };
+}
+
+export type ClaimResult = "claimed" | "lost" | "backed-off";
+
+// Claim protocol: create the ref if absent (the winner), show the claim, re-read, back off if a person changed it.
+export async function claimIssue(gh: GitHubPort, issue: Issue, founder: string, sha: string): Promise<ClaimResult> {
+  const ref = `refs/factory/claims/${issue.number}`;
+  if (!(await gh.createRefIfAbsent(ref, sha))) return "lost";
+
+  await gh.assign(issue.number, founder);
+  await gh.setLabels(issue.number, ["agent:implement"], ["ready-for-agent"]);
+
+  const fresh = await gh.getIssue(issue.number);
+  const stillOurs =
+    fresh.assignees.length === 1 && fresh.assignees[0] === founder && fresh.labels.includes("agent:implement");
+  if (!stillOurs) {
+    await gh.deleteRef(ref);
+    return "backed-off";
+  }
+  return "claimed";
+}
