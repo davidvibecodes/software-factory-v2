@@ -30,9 +30,10 @@ export function readRunOutput(lines: string[]): RunOutput {
     if (event?.type === "rate_limit_event") {
       const info = event.rate_limit_info ?? {};
       if (info.status === "rejected") out.usageLimit = true;
-      if (typeof info.utilization === "number") out.windows[String(info.rateLimitType)] = info.utilization;
-      if (String(info.rateLimitType).startsWith("seven_day") && typeof info.utilization === "number") {
-        out.weeklyUse = Math.max(out.weeklyUse ?? 0, info.utilization);
+      for (const [name, window] of Object.entries<any>(info.unifiedWindows ?? {})) {
+        if (typeof window?.utilization !== "number") continue;
+        out.windows[name] = window.utilization;
+        if (name.startsWith("seven_day")) out.weeklyUse = Math.max(out.weeklyUse ?? 0, window.utilization);
       }
     }
   }
