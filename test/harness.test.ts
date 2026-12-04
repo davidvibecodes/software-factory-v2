@@ -1,3 +1,4 @@
+import { finishedOutput } from "../src/fake-output.js";
 import { describe, expect, it } from "vitest";
 import { FakeGitHub } from "../src/fake-github.js";
 import { FakeAgent } from "../src/fake-agent.js";
@@ -38,8 +39,8 @@ describe("fake GitHub harness", () => {
   });
 
   it("returns scripted agent results in order and records each run", async () => {
-    const agent = new FakeAgent([{ finished: true, commits: 1 }]);
-    expect(await agent.run(3, "/wc/3")).toEqual({ finished: true, commits: 1 });
+    const agent = new FakeAgent([{ output: finishedOutput(), commits: 1 }]);
+    expect(await agent.run(3, "/wc/3")).toEqual({ output: finishedOutput(), commits: 1 });
     expect(agent.runs).toEqual([{ issueNumber: 3, workingCopy: "/wc/3" }]);
     await expect(agent.run(3, "/wc/3")).rejects.toThrow("no scripted result");
   });

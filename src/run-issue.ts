@@ -1,7 +1,10 @@
-import type { RunKind, RunResult } from "./agent.js";
+import type { RunKind } from "./agent.js";
+import { agentRun, type InterruptCause } from "./agent-run.js";
+import type { GitHubPort } from "./github.js";
 import { filteredIssueText } from "./issue-text.js";
 import { mergeFlow, type MergeDeps, type MergeOutcome } from "./merge-flow.js";
 import { needsInfo, readyForHuman } from "./outcomes.js";
+import { newProgress, type Progress } from "./progress.js";
 
 export type IssueOutcome = MergeOutcome | { kind: "needs-info"; reason: string; dropped: string[] };
 
@@ -11,27 +14,31 @@ export const branchFor = (founder: string, issueNumber: number): string =>
 type Stop =
   | { kind: "human"; reason: string }
   | { kind: "needs-info"; reason: string }
-  | { kind: "interrupted" }
+  | { kind: "interrupted"; cause: InterruptCause }
+  | { kind: "resume-failed" }
   | { kind: "default-branch-red" };
 
 // Takes a claimed issue from a fresh working copy to the end of the merge flow.
-// "interrupted" and "default-branch-red" leave the claim in place for the caller to release.
+// "interrupted", "resume-failed" and "default-branch-red" leave the claim for the caller to deal with.
+// `progress` is updated in place and saved after each step, so that a resumed issue carries on.
 export async function runIssue(
   deps: MergeDeps,
-  { issueNumber, founder }: { issueNumber: number; founder: string },
+  {
+    issueNumber,
+    founder,
+    progress = newProgress(),
+    save = async () => {},
+  }: { issueNumber: number; founder: string; progress?: Progress; save?: () => Promise<void> },
 ): Promise<IssueOutcome> {
   const { gh, ws, agent, redact } = deps;
   const branch = branchFor(founder, issueNumber);
   const dropped = new Set<string>();
-  let commits = 0;
-  let review: RunResult | undefined;
-
-  const run = async (kind: RunKind): Promise<{ result: RunResult; stop?: Stop }> => {
-    const result = await agent.run(issueNumber, ws.path, kind);
-    commits += result.commits;
-    if (result.timedOut) return { result, stop: { kind: "human", reason: `the ${kind} run timed out` } };
-    if (!result.finished) return { result, stop: { kind: "interrupted" } };
-    return { result };
+  const run = async (kind: RunKind) => {
+    const { result, stop } = await agentRun(agent, issueNumber, ws.path, kind, progress);
+    await save();
+    const mapped: Stop | undefined =
+      stop?.kind === "timeout" ? { kind: "human", reason: stop.reason } : stop;
+    return { result, stop: mapped };
   };
 
   const restore = async (): Promise<boolean> => {
@@ -42,45 +49,59 @@ export async function runIssue(
   const nothingLeft: Stop = { kind: "human", reason: "nothing was left after restoring locked setup content" };
 
   const checkWithOneFix = async (): Promise<Stop | null> => {
-    for (let fixed = false; ; fixed = true) {
+    for (;;) {
       if (!(await restore())) return nothingLeft;
       if ((await ws.runCheck()) === "green") return null;
       if ((await ws.runCheckOnDefaultBranch()) === "red") return { kind: "default-branch-red" };
-      if (fixed) return { kind: "human", reason: "the check stayed red after its fix attempt" };
+      if (progress.checkFixUsed) return { kind: "human", reason: "the check stayed red after its fix attempt" };
       const { stop } = await run("fix");
       if (stop) return stop;
+      progress.checkFixUsed = true;
+      await save();
     }
   };
 
   const work = async (): Promise<Stop | null> => {
-    if ((await ws.create(branch)) === "red") return { kind: "default-branch-red" };
+    if (!progress.started) {
+      if ((await ws.create(branch)) === "red") return { kind: "default-branch-red" };
+      progress.started = true;
+      await save();
+    }
     await ws.writeIssueText(filteredIssueText(await gh.getIssue(issueNumber)));
 
-    const implement = await run("implement");
-    if (implement.result.needsInfo) return { kind: "needs-info", reason: implement.result.needsInfo };
-    if (implement.stop) return implement.stop;
-    if (commits === 0) return { kind: "human", reason: "the implement run made no commits" };
+    if (!progress.implemented) {
+      const implement = await run("implement");
+      if (implement.result.needsInfo) return { kind: "needs-info", reason: implement.result.needsInfo };
+      if (implement.stop) return implement.stop;
+      if (progress.commits === 0) return { kind: "human", reason: "the implement run made no commits" };
+      progress.implemented = true;
+      await save();
+    }
 
-    await gh.setLabels(issueNumber, ["agent:review"], ["agent:implement"]);
-    const reviewed = await run("review");
-    if (reviewed.stop) return reviewed.stop;
-    review = reviewed.result;
-    await gh.setLabels(issueNumber, ["agent:implement"], ["agent:review"]);
+    if (!progress.review) {
+      await gh.setLabels(issueNumber, ["agent:review"], ["agent:implement"]);
+      const { result, stop } = await run("review");
+      if (stop) return stop;
+      progress.review = { summary: result.summary, inline: result.inline };
+      await gh.setLabels(issueNumber, ["agent:implement"], ["agent:review"]);
+      await save();
+    }
 
     return checkWithOneFix();
   };
 
-  const draftPr = async (): Promise<number> =>
-    (await gh.findPr(branch)) ??
-    gh.createDraftPr(branch, `Issue #${issueNumber}`, `Closes #${issueNumber}\n\nBuilt by the software factory.`);
+  const draftPr = () => ensureDraftPr(gh, branch, issueNumber);
 
   const postReview = async (pr: number): Promise<void> => {
-    if (!review?.summary && !review?.inline?.length) return;
+    const { review } = progress;
+    if (progress.reviewPosted || (!review?.summary && !review?.inline?.length)) return;
     await gh.reviewPr(
       pr,
       redact(review.summary ?? ""),
       (review.inline ?? []).map((c) => ({ ...c, body: redact(c.body) })),
     );
+    progress.reviewPosted = true;
+    await save();
   };
 
   const stop = await work();
@@ -94,7 +115,8 @@ export async function runIssue(
     }
     const prNumber = await draftPr();
     await postReview(prNumber);
-    const merged = await mergeFlow(deps, { issueNumber, prNumber, branch, workingCopy: ws.path });
+    const merged = await mergeFlow(deps, { issueNumber, prNumber, branch, workingCopy: ws.path, progress });
+    await save();
     return { ...merged, dropped: [...new Set([...dropped, ...merged.dropped])] };
   }
 
@@ -106,12 +128,19 @@ export async function runIssue(
 
   if (stop.kind === "human") {
     // Failed work with commits is kept as a draft pull request, never with locked content in it.
-    if (commits > 0 && (await restore()) && (await ws.pushWithLease()) !== null) {
+    if (progress.commits > 0 && (await restore()) && (await ws.pushWithLease()) !== null) {
       await postReview(await draftPr());
     }
     await readyForHuman(gh, issueNumber, stop.reason);
     return { kind: "ready-for-human", reason: stop.reason, dropped: paths() };
   }
 
-  return { kind: stop.kind, dropped: paths() };
+  return { ...stop, dropped: paths() };
+}
+
+export async function ensureDraftPr(gh: GitHubPort, branch: string, issueNumber: number): Promise<number> {
+  return (
+    (await gh.findPr(branch)) ??
+    gh.createDraftPr(branch, `Issue #${issueNumber}`, `Closes #${issueNumber}\n\nBuilt by the software factory.`)
+  );
 }

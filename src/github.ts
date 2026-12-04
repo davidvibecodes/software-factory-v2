@@ -28,6 +28,13 @@ export interface LockInfo {
   expiresAt: number;
 }
 
+export interface ClaimInfo {
+  founder: string;
+  laptop: string;
+  sessionId: string;
+  since: number;
+}
+
 export type CheckStatus = "pending" | "green" | "red";
 export type MergeResult = "merged" | "approval-required" | "head-moved" | "base-moved";
 
@@ -48,6 +55,13 @@ export interface GitHubPort {
   // A new commit, unique to this call, that records who holds a lease and until when.
   createLockCommit(info: LockInfo): Promise<string>;
   readLockCommit(sha: string): Promise<LockInfo>;
+
+  // A new commit, unique to this call, that records who holds a claim.
+  createClaimCommit(info: ClaimInfo): Promise<string>;
+  readClaimCommit(sha: string): Promise<ClaimInfo>;
+  closePr(pr: number): Promise<void>; // keeps the branch
+  // One entry for each issue that an open pull request by a writer says it closes.
+  openWriterPrCloses(): Promise<{ issue: number; branch: string }[]>;
 
   defaultBranchSha(): Promise<string>;
   // All checks on the head. A target with no CI is "green"; checks not yet registered are "pending".

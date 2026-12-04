@@ -10,7 +10,7 @@ export interface InlineComment {
 }
 
 export interface RunResult {
-  finished: boolean;
+  output: string[]; // raw stream-json lines
   commits: number;
   needsInfo?: string;
   timedOut?: boolean;
@@ -19,5 +19,5 @@ export interface RunResult {
 }
 
 export interface AgentProvider {
-  run(issueNumber: number, workingCopy: string, kind?: RunKind): Promise<RunResult>;
+  run(issueNumber: number, workingCopy: string, kind?: RunKind, resume?: string): Promise<RunResult>;
 }

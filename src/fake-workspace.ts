@@ -6,6 +6,7 @@ export class FakeWorkspace implements WorkspacePort {
   readonly path = "/wc/3";
   setupResult: CheckResult = "green";
   created = false;
+  creations = 0;
   issueText = "";
   conflicts: boolean[] = [];
   unresolved = false;
@@ -23,7 +24,13 @@ export class FakeWorkspace implements WorkspacePort {
 
   async create(_branch: string) {
     this.created = true;
+    this.creations++;
+    this.removed = false;
     return this.setupResult;
+  }
+
+  async exists() {
+    return this.created && !this.removed;
   }
 
   async writeIssueText(text: string) {

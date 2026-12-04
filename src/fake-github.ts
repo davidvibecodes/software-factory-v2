@@ -1,5 +1,5 @@
 import type { InlineComment } from "./agent.js";
-import type { CheckStatus, GitHubPort, Issue, LockInfo, MergeResult } from "./github.js";
+import type { CheckStatus, ClaimInfo, GitHubPort, Issue, LockInfo, MergeResult } from "./github.js";
 
 export interface Event {
   kind: "createRef" | "deleteRef" | "assign" | "setLabels" | "comment" | "unassign" | "updateRef";
@@ -21,6 +21,9 @@ export class FakeGitHub implements GitHubPort {
   mergeScript: MergeResult[] = [];
   baseScript: string[] = []; // successive answers for the default branch head
   private base = "base-1";
+  readonly closedPrs: number[] = [];
+  writerPrs: { issue: number; branch: string }[] = [];
+  private readonly claimCommits = new Map<string, ClaimInfo>();
   private readonly lockCommits = new Map<string, LockInfo>();
   private readonly issues = new Map<number, Issue>();
 
@@ -125,8 +128,28 @@ export class FakeGitHub implements GitHubPort {
     this.deletedBranches.push(branch);
   }
 
+  async createClaimCommit(info: ClaimInfo): Promise<string> {
+    const sha = `claim-${this.claimCommits.size + 1}`;
+    this.claimCommits.set(sha, { ...info });
+    return sha;
+  }
+
+  async readClaimCommit(sha: string): Promise<ClaimInfo> {
+    const info = this.claimCommits.get(sha);
+    if (!info) throw new Error(`claim commit ${sha} cannot be read`);
+    return { ...info };
+  }
+
+  async closePr(pr: number): Promise<void> {
+    this.closedPrs.push(pr);
+  }
+
+  async openWriterPrCloses() {
+    return structuredClone(this.writerPrs);
+  }
+
   async findPr(branch: string): Promise<number | null> {
-    return this.pullRequests.find((p) => p.branch === branch)?.number ?? null;
+    return this.pullRequests.find((p) => p.branch === branch && !this.closedPrs.includes(p.number))?.number ?? null;
   }
 
   async createDraftPr(branch: string, _title: string, body: string): Promise<number> {
@@ -137,6 +160,11 @@ export class FakeGitHub implements GitHubPort {
 
   async reviewPr(pr: number, summary: string, inline: InlineComment[]): Promise<void> {
     this.reviews.push({ pr, summary, inline: structuredClone(inline) });
+  }
+
+  // Test helper: a new issue appears.
+  add(issue: Issue): void {
+    this.issues.set(issue.number, structuredClone(issue));
   }
 
   // Test helper: change an issue as a person would, between the runner's steps.

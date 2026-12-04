@@ -1,3 +1,4 @@
+import { cutOutput } from "../src/fake-output.js";
 import { describe, expect, it } from "vitest";
 import { acquireMergeLock, LEASE_MS, MERGE_LOCK_REF } from "../src/merge-lock.js";
 import { RAN, setup } from "./merge-harness.js";
@@ -158,13 +159,13 @@ describe("stops without merging", () => {
   });
 
   it("counts a timed-out run as failed work", async () => {
-    const { ws, run } = setup([{ finished: false, commits: 0, timedOut: true }]);
+    const { ws, run } = setup([{ output: cutOutput(), commits: 0, timedOut: true }]);
     ws.checks = ["red"];
     expect((await run()).kind).toBe("ready-for-human");
   });
 
   it("releases the merge lock and keeps the claim when a run is interrupted", async () => {
-    const { gh, ws, run } = setup([{ finished: false, commits: 0 }]);
+    const { gh, ws, run } = setup([{ output: cutOutput(), commits: 0 }]);
     ws.conflicts = [true];
     expect((await run()).kind).toBe("interrupted");
     expect([...gh.refs.keys()]).toEqual(["refs/factory/claims/3"]);

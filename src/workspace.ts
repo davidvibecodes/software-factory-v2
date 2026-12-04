@@ -7,9 +7,11 @@ export interface WorkspacePort {
   readonly path: string;
   // A fresh working copy of the default branch with the setup command run in it.
   create(branch: string): Promise<CheckResult>;
+  exists(): Promise<boolean>;
   // The filtered issue text, in the file the agent is told to read.
   writeIssueText(text: string): Promise<void>;
   // Fetches the default branch and merges it into the issue branch. baseSha is the commit merged in.
+  // A merge left half done by an interrupted conflict run is reported as conflicts again.
   mergeDefaultBranch(): Promise<{ baseSha: string; conflicts: boolean }>;
   hasConflicts(): Promise<boolean>;
   // Restores locked setup content from the default branch and returns the paths whose changes were dropped.

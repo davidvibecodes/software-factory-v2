@@ -1,9 +1,10 @@
+import { cutOutput, finishedOutput } from "../src/fake-output.js";
 import { describe, expect, it } from "vitest";
 import { runIssue } from "../src/run-issue.js";
 import type { RunResult } from "../src/agent.js";
 import { RAN, setup } from "./merge-harness.js";
 
-const NOTHING: RunResult = { finished: true, commits: 0 };
+const NOTHING: RunResult = { output: finishedOutput(), commits: 0 };
 
 function issueSetup(script: RunResult[]) {
   const h = setup(script);
@@ -63,7 +64,7 @@ describe("running one claimed issue", () => {
   });
 
   it("keeps a timed-out run's commits as a draft pull request, with locked content restored", async () => {
-    const { gh, ws, run } = issueSetup([{ finished: false, commits: 2, timedOut: true }]);
+    const { gh, ws, run } = issueSetup([{ output: cutOutput(), commits: 2, timedOut: true }]);
     ws.dropped = ["docs/agents/commands.md"];
     const outcome = await run();
     expect(outcome.kind).toBe("ready-for-human");
@@ -103,7 +104,7 @@ describe("running one claimed issue", () => {
   });
 
   it("reports an unfinished run as interrupted and keeps the claim", async () => {
-    const { gh, ws, run } = issueSetup([{ finished: false, commits: 1 }]);
+    const { gh, ws, run } = issueSetup([{ output: cutOutput(), commits: 1 }]);
     expect((await run()).kind).toBe("interrupted");
     expect(ws.removed).toBe(false);
     expect(gh.refs.has("refs/factory/claims/3")).toBe(true);

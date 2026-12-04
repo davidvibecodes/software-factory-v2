@@ -1,0 +1,22 @@
+import type { Progress } from "./progress.js";
+
+// What this laptop remembers about a target, kept in the founder's project folder.
+
+export interface IssueState {
+  claimSha?: string; // set while this laptop holds the claim
+  founder?: string;
+  textHash: string;
+  interruptions: number; // counted ones only
+  pendingCause?: string; // an interruption already counted whose release has not reached GitHub
+  progress?: Progress;
+}
+
+export interface State {
+  guard?: { pid: number; bootId: string };
+  issues: Record<number, IssueState>;
+}
+
+export interface StateStore {
+  read(): Promise<State>;
+  write(state: State): Promise<void>;
+}

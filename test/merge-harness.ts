@@ -1,3 +1,4 @@
+import { finishedOutput } from "../src/fake-output.js";
 import { FakeAgent } from "../src/fake-agent.js";
 import { FakeClock } from "../src/fake-clock.js";
 import { FakeGitHub } from "../src/fake-github.js";
@@ -6,7 +7,7 @@ import type { RunResult } from "../src/agent.js";
 import type { Issue } from "../src/github.js";
 import { mergeFlow, type MergeDeps } from "../src/merge-flow.js";
 
-export const RAN: RunResult = { finished: true, commits: 1 };
+export const RAN: RunResult = { output: finishedOutput(), commits: 1 };
 
 export function setup(script: RunResult[] = []) {
   const issue: Issue = {

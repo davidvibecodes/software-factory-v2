@@ -1,9 +1,11 @@
 import type { AgentProvider, RunKind } from "./agent.js";
+import { agentRun as runAgent, type InterruptCause } from "./agent-run.js";
 import type { Clock } from "./clock.js";
 import { factoryComment } from "./factory-comment.js";
 import type { CheckStatus, GitHubPort } from "./github.js";
 import { acquireMergeLock, type MergeLock } from "./merge-lock.js";
 import { claimRef, readyForHuman } from "./outcomes.js";
+import { newProgress, type Progress } from "./progress.js";
 import type { WorkspacePort } from "./workspace.js";
 
 const MAX_PASSES = 3;
@@ -25,17 +27,20 @@ export interface MergeTarget {
   prNumber: number;
   branch: string;
   workingCopy: string;
+  progress?: Progress;
 }
 
 // "interrupted" and "default-branch-red" leave the claim in place for the caller to release.
 export type MergeOutcome =
   | { kind: "merged"; dropped: string[] }
   | { kind: "ready-for-human"; reason: string; dropped: string[] }
-  | { kind: "interrupted"; dropped: string[] }
+  | { kind: "interrupted"; cause: InterruptCause; dropped: string[] }
+  | { kind: "resume-failed"; dropped: string[] }
   | { kind: "default-branch-red"; dropped: string[] };
 
 type Step =
-  | { next: "merged" | "interrupted" | "default-branch-red" | "new-pass" }
+  | { next: "merged" | "default-branch-red" | "new-pass" | "resume-failed" }
+  | { next: "interrupted"; cause: InterruptCause }
   | { next: "human"; reason: string }
   | { next: "fix"; what: "check" | "CI" };
 
@@ -45,7 +50,7 @@ export async function mergeFlow(deps: MergeDeps, target: MergeTarget): Promise<M
   const { gh, ws } = deps;
   const { issueNumber, prNumber, branch } = target;
   const dropped = new Set<string>();
-  let fixUsed = false;
+  const progress = target.progress ?? newProgress();
 
   const finish = async (): Promise<Step> => {
     for (let pass = 1; pass <= MAX_PASSES; pass++) {
@@ -62,21 +67,22 @@ export async function mergeFlow(deps: MergeDeps, target: MergeTarget): Promise<M
         }
         if (step.next === "new-pass") break;
         if (step.next !== "fix") return step;
-        if (fixUsed) return human(`the ${step.what} stayed red after its fix attempt`);
-        fixUsed = true;
+        if (progress.mergeFixUsed) return human(`the ${step.what} stayed red after its fix attempt`);
         // The fix runs without the lock; the same pass then takes it again and re-verifies.
         const { stop } = await agentRun("fix");
         if (stop) return stop;
+        progress.mergeFixUsed = true;
       }
     }
     return human(`it did not merge in ${MAX_PASSES} passes`);
   };
 
-  const agentRun = async (kind: RunKind): Promise<{ stop: Step } | { stop?: undefined; summary?: string }> => {
-    const result = await deps.agent.run(issueNumber, target.workingCopy, kind);
-    if (result.timedOut) return { stop: human(`the ${kind} run timed out`) };
-    if (!result.finished) return { stop: { next: "interrupted" } };
-    return { summary: result.summary };
+  const agentRun = async (kind: RunKind): Promise<{ stop?: Step; summary?: string }> => {
+    const { result, stop } = await runAgent(deps.agent, issueNumber, target.workingCopy, kind, progress);
+    if (!stop) return { summary: result.summary };
+    if (stop.kind === "timeout") return { stop: human(stop.reason) };
+    if (stop.kind === "resume-failed") return { stop: { next: "resume-failed" } };
+    return { stop: { next: "interrupted", cause: stop.cause } };
   };
 
   const lockedSteps = async (lock: MergeLock, budget: { conflictUsed: boolean }): Promise<Step> => {
@@ -144,5 +150,6 @@ export async function mergeFlow(deps: MergeDeps, target: MergeTarget): Promise<M
     await readyForHuman(gh, issueNumber, end.reason);
     return { kind: "ready-for-human", reason: end.reason, dropped: paths };
   }
-  return { kind: end.next as "merged" | "interrupted" | "default-branch-red", dropped: paths };
+  if (end.next === "interrupted") return { kind: "interrupted", cause: end.cause, dropped: paths };
+  return { kind: end.next as "merged" | "default-branch-red" | "resume-failed", dropped: paths };
 }

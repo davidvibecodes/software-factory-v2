@@ -29,12 +29,13 @@ function contractProblem(issue: Issue): string | null {
 export interface SelectOptions {
   // Issues that an open pull request by a writer says it closes.
   closedByOpenWriterPr: Set<number>;
+  exclude?: Set<number>; // already dealt with by this session
 }
 
 // Returns the next issue the session may claim, in queue order (lowest number first).
 export async function selectNextIssue(gh: GitHubPort, opts: SelectOptions): Promise<Outcome> {
   const candidates = (await gh.listIssues())
-    .filter((i) => i.state === "open" && i.labels.includes("ready-for-agent") && i.assignees.length === 0)
+    .filter((i) => i.state === "open" && i.labels.includes("ready-for-agent") && i.assignees.length === 0 && !opts.exclude?.has(i.number))
     .sort((a, b) => a.number - b.number);
 
   for (const issue of candidates) {
