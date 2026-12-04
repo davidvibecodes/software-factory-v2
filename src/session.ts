@@ -1,0 +1,340 @@
+import { createHash } from "node:crypto";
+import type { AgentProvider, RunKind } from "./agent.js";
+import { blockingState, claimIssue, selectNextIssue } from "./claim.js";
+import type { Clock } from "./clock.js";
+import { FACTORY_MARKER } from "./factory-comment.js";
+import type { GitHubPort, Issue } from "./github.js";
+import { guardIsLive } from "./guard.js";
+import type { Host } from "./host.js";
+import { interrupt, type ReleaseCause } from "./interrupt.js";
+import { needsInfo } from "./outcomes.js";
+import { newProgress } from "./progress.js";
+import { postReport, renderReport } from "./report.js";
+import { branchFor, runIssue, type IssueOutcome } from "./run-issue.js";
+import { readRunOutput } from "./run-output.js";
+import type { IssueState, StateStore } from "./state.js";
+import type { WorkspacePort } from "./workspace.js";
+
+const WEEKLY_STOP = 0.85;
+
+export interface SessionDeps {
+  gh: GitHubPort;
+  agent: AgentProvider;
+  clock: Clock;
+  state: StateStore;
+  host: Host;
+  workspaceFor: (issueNumber: number) => WorkspacePort;
+  redact: (text: string) => string;
+  logs?: {
+    deleteOld(): Promise<void>;
+    raw(issueNumber: number, kind: RunKind, lines: string[]): Promise<void>;
+  };
+  print?: (line: string) => void; // one line per step
+  saveReport?: (text: string) => Promise<void>;
+  ciWaitMs?: number;
+}
+
+export interface SessionOptions {
+  founder: string;
+  laptop: string;
+  sessionId: string;
+  maxIssues?: number;
+  weeklyUse?: number; // 0 to 1, when already known before the first run
+  stopRequested?: () => Promise<boolean>; // asked between issues
+  watchMs?: number; // set to keep checking the queue while any issue is claimed
+}
+
+export interface SessionReport {
+  stopped: string;
+  issues: { number: number; outcome: IssueOutcome["kind"] | "skipped"; reason?: string; dropped: string[] }[];
+  savedWork: number[];
+  runs: { issue: number; kind: RunKind; tokens: number | undefined }[];
+  windows: { start: Record<string, number>; end: Record<string, number> };
+  text: string; // the rendered report, with secrets removed
+}
+
+// An issue's text and comments, ignoring the factory's own comments.
+export function textHash(issue: Issue): string {
+  const comments = issue.comments.filter((c) => !c.body.includes(FACTORY_MARKER)).map((c) => c.body);
+  return createHash("sha256").update(JSON.stringify([issue.body, comments])).digest("hex");
+}
+
+const CAUSE_TEXT: Record<ReleaseCause, string> = {
+  "usage-limit": "interrupted by a usage limit",
+  error: "interrupted by an error",
+  "founder-stop": "stopped by the founder",
+  "dead-session": "interrupted by a dead session",
+  "default-branch-red": "the default branch is red",
+};
+
+export async function runSession(deps: SessionDeps, options: SessionOptions): Promise<SessionReport> {
+  const { gh, state, host } = deps;
+  const first = await state.read();
+  if (await guardIsLive(first.guard, host)) throw new Error("a session is already running for this target");
+  first.guard = { pid: host.pid, bootId: await host.bootId() };
+  await state.write(first);
+
+  let weeklyUse = options.weeklyUse;
+  const print = deps.print ?? (() => {});
+  const report: SessionReport = {
+    stopped: "",
+    issues: [],
+    savedWork: [],
+    runs: [],
+    windows: { start: {}, end: {} },
+    text: "",
+  };
+  const record = (entry: SessionReport["issues"][number]): void => {
+    // A watching session meets the same skipped issue again on every check.
+    if (report.issues.some((i) => i.number === entry.number && i.outcome === entry.outcome && i.reason === entry.reason)) {
+      return;
+    }
+    report.issues.push(entry);
+    print(`#${entry.number}: ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ""}`);
+  };
+
+  // Every run is cleaned up after, logged, and watched for the usage figures a Claude call reports.
+  const agent: AgentProvider = {
+    run: async (n, workingCopy, kind = "implement", resume, onSession) => {
+      print(`#${n}: ${kind} run`);
+      let result;
+      try {
+        result = await deps.agent.run(n, workingCopy, kind, resume, onSession);
+      } finally {
+        await host.stopTaggedProcesses();
+      }
+      await deps.logs?.raw(n, kind, result.output);
+      const output = readRunOutput(result.output);
+      weeklyUse = output.weeklyUse ?? weeklyUse;
+      for (const [name, used] of Object.entries(output.windows)) {
+        report.windows.start[name] ??= used;
+        report.windows.end[name] = used;
+      }
+      report.runs.push({ issue: n, kind, tokens: output.tokens });
+      return result;
+    },
+  };
+
+  const seen = new Set<number>();
+  let claimed = 0;
+
+  const update = async (n: number, change: (record: IssueState) => void): Promise<void> => {
+    const local = await state.read();
+    const record = (local.issues[n] ??= { textHash: "", interruptions: 0 });
+    change(record);
+    await state.write(local);
+  };
+  const forget = async (n: number): Promise<void> => {
+    const local = await state.read();
+    delete local.issues[n];
+    await state.write(local);
+  };
+
+  const recover = async (): Promise<void> => {
+    const held = Object.entries((await state.read()).issues).filter(([, r]) => r.claimSha);
+    if (!held.length) return;
+    await host.stopTaggedProcesses();
+    await host.removeStaleGitLocks();
+    for (const [n] of held) await interrupt(deps, Number(n), "dead-session");
+  };
+
+  // A released issue with saved work comes first, if it is still free and unchanged.
+  const savedIssue = async (): Promise<Issue | undefined> => {
+    for (const [key, record] of Object.entries((await state.read()).issues)) {
+      const n = Number(key);
+      if (!record.progress || record.claimSha || seen.has(n)) continue;
+      const issue = await gh.getIssue(n).catch(() => undefined);
+      if (!issue || issue.state !== "open" || issue.assignees.length || !issue.labels.includes("ready-for-agent")) {
+        continue;
+      }
+      if (textHash(issue) !== record.textHash) continue;
+      // A blocked one is left to queue selection, which reports why.
+      if (!issue.openSubIssues && !(await blockingState(gh, issue))) return issue;
+    }
+    return undefined;
+  };
+
+  // The factory's own draft for an issue with saved work here does not count against it.
+  const closedByOthers = async (): Promise<Set<number>> => {
+    const { issues } = await state.read();
+    const others = (await gh.openWriterPrCloses()).filter(
+      (pr) => !(issues[pr.issue]?.progress && pr.branch === branchFor(options.founder, pr.issue)),
+    );
+    return new Set(others.map((pr) => pr.issue));
+  };
+
+  const nextIssue = async (): Promise<Issue | undefined> => {
+    const saved = await savedIssue();
+    if (saved) return saved;
+    for (;;) {
+      const next = await selectNextIssue(gh, {
+        closedByOpenWriterPr: await closedByOthers(),
+        exclude: seen,
+      });
+      if (next.kind === "none") return undefined;
+      if (next.kind === "claimable") return next.issue;
+      seen.add(next.issue.number);
+      if (next.kind === "needs-info") await needsInfo(gh, next.issue.number, next.reason, { claimed: false });
+      record({
+        number: next.issue.number,
+        outcome: next.kind === "needs-info" ? "needs-info" : "skipped",
+        reason: next.reason,
+        dropped: [],
+      });
+    }
+  };
+
+  const restartClean = async (n: number): Promise<void> => {
+    const pr = await gh.findPr(branchFor(options.founder, n));
+    if (pr !== null) await gh.closePr(pr);
+    const ws = deps.workspaceFor(n);
+    if (await ws.exists()) await ws.remove();
+    await update(n, (r) => (r.progress = newProgress()));
+  };
+
+  const work = async (n: number): Promise<IssueOutcome> => {
+    const ws = deps.workspaceFor(n);
+    const attempt = async (): Promise<IssueOutcome> => {
+      const progress = (await state.read()).issues[n]!.progress!;
+      const save = () => update(n, (r) => (r.progress = structuredClone(progress)));
+      try {
+        return await runIssue(
+          {
+            gh, ws, agent, clock: deps.clock, sessionId: options.sessionId,
+            redact: deps.redact, ciWaitMs: deps.ciWaitMs,
+          },
+          { issueNumber: n, founder: options.founder, progress, save },
+        );
+      } finally {
+        await save();
+      }
+    };
+    const outcome = await attempt();
+    if (outcome.kind !== "resume-failed") return outcome;
+    await restartClean(n);
+    return attempt();
+  };
+
+  const anyClaimed = async (): Promise<boolean> =>
+    (await gh.listIssues()).some(
+      (i) => i.state === "open" && (i.labels.includes("agent:implement") || i.labels.includes("agent:review")),
+    );
+
+  // The ready issues a watching session leaves behind, which a person has to move.
+  const listLeftBehind = async (): Promise<void> => {
+    for (const issue of await gh.listIssues()) {
+      if (issue.state !== "open" || !issue.labels.includes("ready-for-agent")) continue;
+      if (report.issues.some((i) => i.number === issue.number)) continue;
+      const reason = issue.assignees.length
+        ? "it has an assignee"
+        : issue.openSubIssues
+          ? "it has open sub-issues"
+          : "it is blocked by an open issue";
+      record({ number: issue.number, outcome: "skipped", reason, dropped: [] });
+    }
+  };
+
+  // Waits for the next check of the queue, noticing a stop request meanwhile.
+  const waitToCheck = async (ms: number): Promise<void> => {
+    const until = deps.clock.now() + ms;
+    while (deps.clock.now() < until && !(await options.stopRequested?.())) {
+      await deps.clock.sleep(Math.min(30_000, until - deps.clock.now()));
+    }
+  };
+
+  // Saved here and posted to the target. A failure to post never fails the session.
+  const publish = async (): Promise<void> => {
+    report.savedWork = Object.entries((await state.read()).issues)
+      .filter(([, r]) => r.progress?.started)
+      .map(([n]) => Number(n));
+    report.text = deps.redact(renderReport(report));
+    print(report.text);
+    await deps.saveReport?.(report.text);
+    // Only a session that claimed or resumed an issue posts.
+    if (claimed) await postReport(gh, report.text).catch((error) => print(`the report was not posted: ${error}`));
+  };
+
+  const loop = async (): Promise<string> => {
+    await deps.logs?.deleteOld();
+    await recover();
+    for (;;) {
+      if (await options.stopRequested?.()) return "stopped by the founder";
+      if (weeklyUse !== undefined && weeklyUse >= WEEKLY_STOP) return "the weekly usage window is at 85% or more";
+      if (options.maxIssues !== undefined && claimed >= options.maxIssues) return "the issue limit was reached";
+
+      const issue = await nextIssue();
+      if (!issue) {
+        if (options.watchMs === undefined) return "the queue is drained";
+        if (!(await anyClaimed())) {
+          await listLeftBehind();
+          return "the queue is drained";
+        }
+        await waitToCheck(options.watchMs);
+        seen.clear();
+        continue;
+      }
+      const n = issue.number;
+      seen.add(n);
+      const sha = await gh.createClaimCommit({
+        founder: options.founder,
+        laptop: options.laptop,
+        sessionId: options.sessionId,
+        since: deps.clock.now(),
+      });
+      const before = (await state.read()).issues[n];
+      const hash = textHash(issue);
+      // Written before the claim, so that a session that dies part way is still recovered.
+      await update(n, (r) => {
+        r.claimSha = sha;
+        r.founder = options.founder;
+        r.sessionId = options.sessionId;
+      });
+      if ((await claimIssue(gh, issue, options.founder, sha)) !== "claimed") {
+        await update(n, (r) => delete r.claimSha);
+        continue;
+      }
+      claimed++;
+      print(`#${n}: claimed`);
+
+      try {
+        const stale =
+          before?.progress && (before.textHash !== hash || (before.progress.started && !(await deps.workspaceFor(n).exists())));
+        if (stale) await restartClean(n);
+        await update(n, (r) => {
+          r.textHash = hash;
+          r.progress ??= newProgress();
+        });
+
+        const outcome = await work(n);
+        const reason = "reason" in outcome ? outcome.reason : undefined;
+        record({ number: n, outcome: outcome.kind, reason, dropped: outcome.dropped });
+        if (outcome.kind === "interrupted" || outcome.kind === "default-branch-red") {
+          const cause = outcome.kind === "interrupted" ? outcome.cause : "default-branch-red";
+          await interrupt(deps, n, cause);
+          return CAUSE_TEXT[cause];
+        }
+        if (outcome.kind === "resume-failed") throw new Error("a clean restart failed to start");
+        await forget(n);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        record({ number: n, outcome: "interrupted", reason, dropped: [] });
+        // If GitHub cannot be reached, the next start recovers the release.
+        await interrupt(deps, n, "error").catch(() => {});
+        return CAUSE_TEXT.error;
+      }
+    }
+  };
+
+  try {
+    report.stopped = await loop().catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      return `stopped by an error: ${message}`;
+    });
+    await publish();
+    return report;
+  } finally {
+    const local = await state.read();
+    delete local.guard;
+    await state.write(local);
+  }
+}

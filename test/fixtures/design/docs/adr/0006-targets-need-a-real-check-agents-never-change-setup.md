@@ -1,0 +1,3 @@
+# Targets need a real check, and agents never change the factory's setup
+
+A target is refused unless it has its agent setup files, its labels and a check command that runs real tests or another automated check. The agent may work on the project, its issues, its memory notes and its codebase, but not on locked setup content: its agent docs, Claude and agent folders, and the factory's own folder inside the target. After each agent run the runner restores locked content from the default branch, reruns the check and names what it dropped, and an issue left with nothing after that goes to ready-for-human. This guards what is pushed and merged; it cannot guard the laptop itself.
