@@ -102,11 +102,11 @@ async function createTarget(owner: string, kind: Kind): Promise<Target> {
 
 // ---- Issues and what happened to them
 
-function createIssue(t: Target, title: string, what: string, options: { blockedBy?: number; noSeams?: boolean } = {}): number {
+function createIssue(t: Target, title: string, what: string, options: { blockedBy?: number; noSeams?: boolean; seams?: string } = {}): number {
   const body = [
     `## What to build\n\n${what}`,
     "## Acceptance criteria\n\n- [ ] Done as described and the check passes",
-    options.noSeams ? "" : "## Seams\n\nnone: a throwaway change",
+    options.noSeams ? "" : `## Seams\n\n${options.seams ?? "none: no test is wanted"}`,
     options.blockedBy ? `## Blocked by\n\n- #${options.blockedBy}` : "",
   ].join("\n\n");
   const url = gh("issue", "create", "-R", t.repo, "--title", title, "--body", body);
@@ -117,8 +117,16 @@ function createIssue(t: Target, title: string, what: string, options: { blockedB
   return number;
 }
 
-const addFunction = (t: Target, name: string, does: string): string =>
-  `Add a function \`${name}\` to \`calc.${t.kind === "node" ? "js" : "py"}\` that ${does}, with a test.`;
+const SOURCE: Record<Kind, string> = { node: "calc.js", python: "calc.py" };
+const TESTS: Record<Kind, string> = { node: "calc.test.js", python: "test_calc.py" };
+
+// An issue that asks for a test must name its seam, or the agent rightly asks which is meant.
+function createFunctionIssue(t: Target, title: string, name: string, does: string, blockedBy?: number): number {
+  return createIssue(t, title, `Add a function \`${name}\` to \`${SOURCE[t.kind]}\` that ${does}, with a test.`, {
+    blockedBy,
+    seams: `\`${name}\` as exported by \`${SOURCE[t.kind]}\`, tested from \`${TESTS[t.kind]}\``,
+  });
+}
 
 interface Seen {
   state: string;
@@ -213,10 +221,10 @@ async function drainScenario(owner: string, targets: Target[]): Promise<Claim[]>
   for (const kind of ["node", "python"] as const) {
     const t = await createTarget(owner, kind);
     targets.push(t);
-    const first = createIssue(t, "Add subtract", addFunction(t, "subtract", "returns a minus b"));
-    const second = createIssue(t, "Add negate", addFunction(t, "negate", "returns subtract(0, a)"), { blockedBy: first });
-    const third = createIssue(t, "Add double negate", addFunction(t, "keep", "returns negate(negate(a))"), { blockedBy: second });
-    const alone = createIssue(t, "Add multiply", addFunction(t, "multiply", "returns a times b"));
+    const first = createFunctionIssue(t, "Add subtract", "subtract", "returns a minus b");
+    const second = createFunctionIssue(t, "Add negate", "negate", "returns subtract(0, a)", first);
+    const third = createFunctionIssue(t, "Add double negate", "keep", "returns negate(negate(a))", second);
+    const alone = createFunctionIssue(t, "Add multiply", "multiply", "returns a times b");
     await drain(t);
     for (const n of [first, second, third, alone]) {
       claims.push(judge(`${t.repo}: #${n} is merged and closed`, closed(t, n), issue(t, n).labels.map((l) => l.name).join(", ")));
@@ -264,7 +272,7 @@ async function failureScenario(owner: string, targets: Target[]): Promise<Claim[
     claims.push(ran ? judge(conflict, handled) : unverifiable(conflict, "no conflict run happened"));
   } else claims.push(unverifiable(conflict, "the session ended before claiming"));
 
-  const waiting = createIssue(t, "Add modulo", addFunction(t, "modulo", "returns a % b"));
+  const waiting = createFunctionIssue(t, "Add modulo", "modulo", "returns a % b");
   const red = "a red default branch releases the issue and stops the session";
   session = startFactory(t);
   if (await session.until(() => claimed(t, waiting))) {
@@ -303,7 +311,7 @@ async function interruptionScenario(owner: string, targets: Target[]): Promise<C
     claims.push(judge(`${what} leaves nothing running`, alive.length === 0, `processes ${alive.join(", ")}`));
   };
 
-  const first = createIssue(t, "Add power", addFunction(t, "power", "returns a to the power of b"));
+  const first = createFunctionIssue(t, "Add power", "power", "returns a to the power of b");
 
   let session = startFactory(t);
   if (await running(session, first)) {
@@ -327,7 +335,7 @@ async function interruptionScenario(owner: string, targets: Target[]): Promise<C
     claims.push(judge("the next session recovers, resumes and merges", closed(t, first)));
   } else claims.push(unverifiable("a killed runner leaves its claim for recovery", "the session ended first"));
 
-  const second = createIssue(t, "Add maximum", addFunction(t, "maximum", "returns the larger of a and b"));
+  const second = createFunctionIssue(t, "Add maximum", "maximum", "returns the larger of a and b");
   session = startFactory(t);
   const release = "factory release frees a dead session's claim";
   if (await running(session, second)) {
