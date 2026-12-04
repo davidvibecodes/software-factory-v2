@@ -1,6 +1,8 @@
 // The GitHub boundary. The runner is the only code that writes to GitHub.
 // Production code implements this with the founder's gh login. Tests use FakeGitHub.
 
+import type { InlineComment } from "./agent.js";
+
 export type Permission = "admin" | "write" | "maintain" | "triage" | "read" | "none";
 
 export interface Comment {
@@ -53,4 +55,8 @@ export interface GitHubPort {
   markReady(pr: number): Promise<void>;
   squashMerge(pr: number, head: string): Promise<MergeResult>;
   deleteBranch(branch: string): Promise<void>;
+  findPr(branch: string): Promise<number | null>; // the open pull request for a branch
+  createDraftPr(branch: string, title: string, body: string): Promise<number>;
+  // Posted as a comment review: it neither approves nor requests changes.
+  reviewPr(pr: number, summary: string, inline: InlineComment[]): Promise<void>;
 }

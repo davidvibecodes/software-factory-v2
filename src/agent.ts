@@ -3,12 +3,19 @@
 
 export type RunKind = "implement" | "review" | "fix" | "conflict";
 
+export interface InlineComment {
+  path: string;
+  line: number;
+  body: string;
+}
+
 export interface RunResult {
   finished: boolean;
   commits: number;
   needsInfo?: string;
   timedOut?: boolean;
-  summary?: string; // a conflict run's account of what it resolved
+  summary?: string; // what a review or conflict run reports
+  inline?: InlineComment[]; // a review run's inline comments
 }
 
 export interface AgentProvider {

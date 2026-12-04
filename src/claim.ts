@@ -1,4 +1,5 @@
 import type { GitHubPort, Issue } from "./github.js";
+import { isWriter } from "./issue-text.js";
 import { claimRef } from "./outcomes.js";
 
 export type Outcome =
@@ -7,7 +8,6 @@ export type Outcome =
   | { kind: "needs-info"; issue: Issue; reason: string }
   | { kind: "skipped"; issue: Issue; reason: string };
 
-const WRITERS = new Set(["admin", "maintain", "write"]);
 const REQUIRED_HEADINGS = ["## What to build", "## Acceptance criteria", "## Seams"];
 
 // Numbers listed under a "## Blocked by" section of the issue body.
@@ -21,7 +21,7 @@ export function parseBlockedBy(body: string): number[] {
 function contractProblem(issue: Issue): string | null {
   const missing = REQUIRED_HEADINGS.filter((h) => !issue.body.includes(h));
   if (missing.length) return `body is missing ${missing.join(", ")}`;
-  const brief = issue.comments.some((c) => WRITERS.has(c.authorPermission) && c.body.includes("Agent Brief"));
+  const brief = issue.comments.some((c) => isWriter(c.authorPermission) && c.body.includes("Agent Brief"));
   if (!brief) return "no Agent Brief comment from a user with write access";
   return null;
 }
@@ -41,7 +41,7 @@ export async function selectNextIssue(gh: GitHubPort, opts: SelectOptions): Prom
     if (opts.closedByOpenWriterPr.has(issue.number)) {
       return { kind: "skipped", issue, reason: "an open pull request by a writer closes it" };
     }
-    if (!WRITERS.has(issue.authorPermission)) {
+    if (!isWriter(issue.authorPermission)) {
       return { kind: "needs-info", issue, reason: "author does not have write access" };
     }
     const problem = contractProblem(issue);

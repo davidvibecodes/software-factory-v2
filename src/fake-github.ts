@@ -1,3 +1,4 @@
+import type { InlineComment } from "./agent.js";
 import type { CheckStatus, GitHubPort, Issue, LockInfo, MergeResult } from "./github.js";
 
 export interface Event {
@@ -13,6 +14,8 @@ export class FakeGitHub implements GitHubPort {
   readonly readyPrs: number[] = [];
   readonly merged: { pr: number; head: string }[] = [];
   readonly deletedBranches: string[] = [];
+  readonly pullRequests: { number: number; branch: string; body: string }[] = [];
+  readonly reviews: { pr: number; summary: string; inline: InlineComment[] }[] = [];
   // Scripts consumed in order, with a quiet default once empty.
   checkScript: CheckStatus[] = [];
   mergeScript: MergeResult[] = [];
@@ -120,6 +123,20 @@ export class FakeGitHub implements GitHubPort {
 
   async deleteBranch(branch: string): Promise<void> {
     this.deletedBranches.push(branch);
+  }
+
+  async findPr(branch: string): Promise<number | null> {
+    return this.pullRequests.find((p) => p.branch === branch)?.number ?? null;
+  }
+
+  async createDraftPr(branch: string, _title: string, body: string): Promise<number> {
+    const number = 100 + this.pullRequests.length;
+    this.pullRequests.push({ number, branch, body });
+    return number;
+  }
+
+  async reviewPr(pr: number, summary: string, inline: InlineComment[]): Promise<void> {
+    this.reviews.push({ pr, summary, inline: structuredClone(inline) });
   }
 
   // Test helper: change an issue as a person would, between the runner's steps.

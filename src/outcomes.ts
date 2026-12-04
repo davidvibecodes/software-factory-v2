@@ -16,3 +16,12 @@ export async function readyForHuman(gh: GitHubPort, issueNumber: number, reason:
   );
   await gh.deleteRef(claimRef(issueNumber));
 }
+
+// Hands an unclear or incomplete issue back to its author.
+export async function needsInfo(gh: GitHubPort, issueNumber: number, questions: string): Promise<void> {
+  const issue = await gh.getIssue(issueNumber);
+  await gh.setLabels(issueNumber, ["needs-info"], ["ready-for-agent", "agent:implement", "agent:review"]);
+  for (const user of issue.assignees) await gh.unassign(issueNumber, user);
+  await gh.comment(issueNumber, factoryComment(`This issue needs information before it can be built:\n\n${questions}`));
+  await gh.deleteRef(claimRef(issueNumber));
+}

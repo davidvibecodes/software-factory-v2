@@ -3,6 +3,10 @@ import type { CheckResult, WorkspacePort } from "./workspace.js";
 
 // In-memory working copy. Each list is a script consumed in order, with a quiet default once empty.
 export class FakeWorkspace implements WorkspacePort {
+  readonly path = "/wc/3";
+  setupResult: CheckResult = "green";
+  created = false;
+  issueText = "";
   conflicts: boolean[] = [];
   unresolved = false;
   dropped: string[] = [];
@@ -12,10 +16,19 @@ export class FakeWorkspace implements WorkspacePort {
   rejectPush = false;
   removed = false;
   merges = 0;
-  private pushes = 0;
+  pushed = 0;
   onCheck: () => Promise<void> = async () => {};
 
   constructor(private readonly gh: FakeGitHub) {}
+
+  async create(_branch: string) {
+    this.created = true;
+    return this.setupResult;
+  }
+
+  async writeIssueText(text: string) {
+    this.issueText = text;
+  }
 
   async mergeDefaultBranch() {
     this.merges++;
@@ -46,7 +59,7 @@ export class FakeWorkspace implements WorkspacePort {
   }
 
   async pushWithLease() {
-    return this.rejectPush ? null : `head-${++this.pushes}`;
+    return this.rejectPush ? null : `head-${++this.pushed}`;
   }
 
   async remove() {

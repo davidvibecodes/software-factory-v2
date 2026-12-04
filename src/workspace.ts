@@ -4,6 +4,11 @@
 export type CheckResult = "green" | "red";
 
 export interface WorkspacePort {
+  readonly path: string;
+  // A fresh working copy of the default branch with the setup command run in it.
+  create(branch: string): Promise<CheckResult>;
+  // The filtered issue text, in the file the agent is told to read.
+  writeIssueText(text: string): Promise<void>;
   // Fetches the default branch and merges it into the issue branch. baseSha is the commit merged in.
   mergeDefaultBranch(): Promise<{ baseSha: string; conflicts: boolean }>;
   hasConflicts(): Promise<boolean>;

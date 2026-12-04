@@ -27,5 +27,5 @@ export function setup(script: RunResult[] = []) {
   const agent = new FakeAgent(script);
   const deps: MergeDeps = { gh, ws, agent, clock, sessionId: "session-a", redact: (s) => s.replaceAll("SECRET", "***") };
   const run = () => mergeFlow(deps, { issueNumber: 3, prNumber: 10, branch: "factory/david/issue-3", workingCopy: "/wc/3" });
-  return { gh, ws, agent, clock, run };
+  return { gh, ws, agent, clock, deps, run };
 }
