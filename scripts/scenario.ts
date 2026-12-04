@@ -147,6 +147,17 @@ function pushToMain(t: Target, file: string, text: string): void {
   gh("api", "-X", "PUT", endpoint, "-f", `message=Change ${file}`, "-f", `sha=${sha}`, "-f", `content=${Buffer.from(text).toString("base64")}`);
 }
 
+// Breaks main in a file of its own, so that it cannot become a merge conflict instead.
+const BROKEN = "broken.test.js";
+function breakMain(t: Target): void {
+  const text = 'import test from "node:test";\ntest("broken", () => { throw new Error("broken"); });\n';
+  gh("api", "-X", "PUT", `repos/${t.repo}/contents/${BROKEN}`, "-f", "message=Break main", "-f", `content=${Buffer.from(text).toString("base64")}`);
+}
+function mendMain(t: Target): void {
+  const endpoint = `repos/${t.repo}/contents/${BROKEN}`;
+  gh("api", "-X", "DELETE", endpoint, "-f", "message=Mend main", "-f", `sha=${gh("api", endpoint, "-q", ".sha")}`);
+}
+
 const judge = (claim: string, ok: boolean, note?: string): Claim => ({ claim, verdict: ok ? "VERIFIED" : "FAILED", note: ok ? undefined : note });
 const unverifiable = (claim: string, note: string): Claim => ({ claim, verdict: "UNVERIFIABLE", note });
 
@@ -279,18 +290,17 @@ async function failureScenario(owner: string, targets: Target[]): Promise<Claim[
   const red = "a red default branch releases the issue and stops the session";
   session = startFactory(t);
   if (await running(session, waiting)) {
-    pushToMain(t, "calc.test.js", FILES.node["calc.test.js"].replace("4));", "5));"));
+    breakMain(t);
     await session.done;
-    claims.push(
-      judge(
-        red,
-        session.output().includes("the default branch is red") && !claimed(t, waiting) && hasLabel(t, waiting, "ready-for-agent"),
-        "see the session output",
-      ),
-    );
-    pushToMain(t, "calc.test.js", FILES.node["calc.test.js"]);
-    await drain(t);
-    claims.push(judge("the released issue merges once the default branch is green", closed(t, waiting)));
+    const stoppedRed =
+      session.output().includes("the default branch is red") && !claimed(t, waiting) && hasLabel(t, waiting, "ready-for-agent");
+    claims.push(judge(red, stoppedRed, "see the session output"));
+    mendMain(t);
+    const later = "the released issue merges once the default branch is green";
+    if (stoppedRed) {
+      await drain(t);
+      claims.push(judge(later, closed(t, waiting)));
+    } else claims.push(unverifiable(later, "the issue was never released"));
   } else claims.push(unverifiable(red, "the session ended before an agent started"));
 
   claims.push(await nothingLeft(t, "after the failure paths"));
