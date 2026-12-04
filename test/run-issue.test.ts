@@ -56,8 +56,16 @@ describe("running one claimed issue", () => {
     expect(gh.refs.size).toBe(0);
   });
 
+  it("carries on when an interrupted run had already committed the work", async () => {
+    // The resumed run finds nothing left to commit, but the branch holds the work.
+    const { agent, run } = issueSetup([NOTHING, NOTHING]);
+    expect((await run()).kind).toBe("merged");
+    expect(kinds(agent)).toEqual(["implement", "review"]);
+  });
+
   it("hands over an implement run with no commits, with no pull request", async () => {
-    const { gh, agent, run } = issueSetup([NOTHING]);
+    const { gh, ws, agent, run } = issueSetup([NOTHING]);
+    ws.changes = false;
     expect((await run()).kind).toBe("ready-for-human");
     expect(kinds(agent)).toEqual(["implement"]);
     expect(gh.pullRequests).toEqual([]);

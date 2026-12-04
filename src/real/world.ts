@@ -127,9 +127,10 @@ export function realWorld(): CliWorld {
       installSignalHandlers(
         process,
         () =>
+          // In a session of its own: a closing terminal can signal the group again and kill the release.
           void execFileSync(
-            join(factoryRepo, "bin", "factory"),
-            ["release-on-signal", path ?? ".", String(process.pid)],
+            "setsid",
+            ["--wait", join(factoryRepo, "bin", "factory"), "release-on-signal", path ?? ".", String(process.pid)],
             { stdio: "ignore", timeout: 60_000 },
           ),
         (code) => process.exit(code),

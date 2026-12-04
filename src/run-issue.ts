@@ -74,7 +74,11 @@ export async function runIssue(
       const implement = await run("implement");
       if (implement.result.needsInfo) return { kind: "needs-info", reason: implement.result.needsInfo };
       if (implement.stop) return implement.stop;
-      if (progress.commits === 0) return { kind: "human", reason: "the implement run made no commits" };
+      // An interrupted run's commits were never counted, so the branch itself is asked too.
+      if (progress.commits === 0) {
+        if (!(await ws.hasChanges())) return { kind: "human", reason: "the implement run made no commits" };
+        progress.commits = 1;
+      }
       progress.implemented = true;
       await save();
     }
