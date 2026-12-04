@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { processes } from "../src/real/laptop.js";
+import { fileState, processes } from "../src/real/laptop.js";
 import { findLeftovers, passed, renderScenarioReport, type Claim } from "./scenario-checks.js";
 
 const factory = fileURLToPath(new URL("../bin/factory", import.meta.url));
@@ -143,7 +143,9 @@ const judge = (claim: string, ok: boolean, note?: string): Claim => ({ claim, ve
 const unverifiable = (claim: string, note: string): Claim => ({ claim, verdict: "UNVERIFIABLE", note });
 
 async function leftovers(t: Target): Promise<string[]> {
-  const work = join(homedir(), ".software-factory", ...t.repo.split("/"), "work");
+  const root = join(homedir(), ".software-factory", ...t.repo.split("/"));
+  const work = join(root, "work");
+  const { issues } = await fileState(join(root, "state.json")).read();
   return findLeftovers({
     processes: (await processes.list()).filter((p) => p.tag === t.repo).map((p) => p.pid),
     refs: factoryRefs(t),
@@ -151,6 +153,7 @@ async function leftovers(t: Target): Promise<string[]> {
       "issue", "list", "-R", t.repo, "--state", "all", "--limit", "100", "--json", "number,labels",
     ).map((i) => ({ issue: i.number, labels: i.labels.map((l) => l.name) })),
     workingCopies: existsSync(work) ? readdirSync(work) : [],
+    saved: Object.entries(issues).filter(([, r]) => r.progress?.started).map(([n]) => Number(n)),
   });
 }
 

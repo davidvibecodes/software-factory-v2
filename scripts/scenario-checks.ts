@@ -5,14 +5,16 @@ export interface LeftoverView {
   refs: string[]; // under refs/factory/
   labelled: { issue: number; labels: string[] }[];
   workingCopies: string[];
+  saved: number[]; // issues the factory remembers unfinished work for
 }
 
 // agent:blocked stays on an issue handed to a human, so it is not a leftover.
 const RUNNING_LABELS = ["agent:implement", "agent:review"];
 
 export function findLeftovers(view: LeftoverView): string[] {
-  // Only a merge or a needs-info removes a working copy; a human's issue keeps its own.
-  const kept = view.labelled.filter((i) => i.labels.includes("ready-for-human")).map((i) => `issue-${i.issue}`);
+  // Only a merge or a needs-info removes a working copy; saved work and a human's issue keep theirs.
+  const handedOver = view.labelled.filter((i) => i.labels.includes("ready-for-human")).map((i) => i.issue);
+  const kept = [...handedOver, ...view.saved].map((n) => `issue-${n}`);
   return [
     ...view.processes.map((pid) => `process ${pid} is still running`),
     ...view.refs.map((ref) => `ref ${ref} still exists`),
