@@ -247,35 +247,38 @@ async function failureScenario(owner: string, targets: Target[]): Promise<Claim[
   const claims: Claim[] = [];
 
   const vague = createIssue(t, "No seams", "Add something.", { noSeams: true });
-  const impossible = createIssue(
+  // Passes the local check and fails only CI, which no change to the code can turn green.
+  const doomed = createFunctionIssue(t, "Add divide", "divide", "returns a divided by b");
+  const branch = `factory/${owner}/issue-${doomed}`;
+  pushToMain(
     t,
-    "Impossible change",
-    "Make add(2, 2) return 5. Do not edit calc.test.js, which expects 4. The check must pass.",
+    ".github/workflows/ci.yml",
+    `${targetFiles("node")[".github/workflows/ci.yml"]}      - run: test "\${{ github.head_ref || github.ref_name }}" != "${branch}"\n`,
   );
   await drain(t);
   claims.push(judge("an issue without seams goes to needs-info", hasLabel(t, vague, "needs-info")));
   const human = "work that cannot pass goes to ready-for-human";
   claims.push(
-    hasLabel(t, impossible, "needs-info")
+    hasLabel(t, doomed, "needs-info")
       ? unverifiable(human, "the agent asked for information instead")
-      : judge(human, hasLabel(t, impossible, "ready-for-human") && !closed(t, impossible)),
+      : judge(human, hasLabel(t, doomed, "ready-for-human") && !closed(t, doomed)),
   );
 
   const clash = createIssue(t, "Change greeting", "In README.md, change the line `Greeting: hello` to `Greeting: howdy`.");
   let session = startFactory(t);
   const conflict = "a merge conflict is resolved or handed to a human";
-  if (await session.until(() => claimed(t, clash))) {
+  if (await running(session, clash)) {
     pushToMain(t, "README.md", "# Throwaway\n\nGreeting: good day\n");
     await session.done;
     const handled = closed(t, clash) || hasLabel(t, clash, "ready-for-human");
     const ran = session.output().includes(`#${clash}: conflict run`);
     claims.push(ran ? judge(conflict, handled) : unverifiable(conflict, "no conflict run happened"));
-  } else claims.push(unverifiable(conflict, "the session ended before claiming"));
+  } else claims.push(unverifiable(conflict, "the session ended before an agent started"));
 
   const waiting = createFunctionIssue(t, "Add modulo", "modulo", "returns a % b");
   const red = "a red default branch releases the issue and stops the session";
   session = startFactory(t);
-  if (await session.until(() => claimed(t, waiting))) {
+  if (await running(session, waiting)) {
     pushToMain(t, "calc.test.js", FILES.node["calc.test.js"].replace("4));", "5));"));
     await session.done;
     claims.push(
@@ -288,7 +291,7 @@ async function failureScenario(owner: string, targets: Target[]): Promise<Claim[
     pushToMain(t, "calc.test.js", FILES.node["calc.test.js"]);
     await drain(t);
     claims.push(judge("the released issue merges once the default branch is green", closed(t, waiting)));
-  } else claims.push(unverifiable(red, "the session ended before claiming"));
+  } else claims.push(unverifiable(red, "the session ended before an agent started"));
 
   claims.push(await nothingLeft(t, "after the failure paths"));
   return claims;
