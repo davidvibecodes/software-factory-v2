@@ -9,8 +9,14 @@ describe("reading a run's raw output", () => {
     expect(readRunOutput(["not json"])).toMatchObject({ finished: false, sessionId: undefined });
   });
 
-  it("does not count an error result as finished", () => {
-    expect(readRunOutput(['{"type":"result","is_error":true}']).finished).toBe(false);
+  it("counts an error result as finished, unless a usage limit caused it", () => {
+    expect(readRunOutput(['{"type":"result","is_error":true}']).finished).toBe(true);
+    expect(readRunOutput(usageLimitOutput())).toMatchObject({ finished: false, usageLimit: true });
+  });
+
+  it("does not call a run limited when it went on to succeed, as on extra usage", () => {
+    const lines = [rateLimitEvent("rejected", "five_hour", 1), ...finishedOutput()];
+    expect(readRunOutput(lines)).toMatchObject({ finished: true, usageLimit: false });
   });
 
   it("reads a usage limit and the weekly use from rate limit events", () => {

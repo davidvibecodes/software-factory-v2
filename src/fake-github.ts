@@ -77,6 +77,10 @@ export class FakeGitHub implements GitHubPort {
     this.events.push({ kind: "unassign", detail: `#${number} ${user}` });
   }
 
+  async listRefs(prefix: string): Promise<string[]> {
+    return [...this.refs.keys()].filter((r) => r.startsWith(prefix));
+  }
+
   async readRef(ref: string): Promise<string | null> {
     return this.refs.get(ref) ?? null;
   }

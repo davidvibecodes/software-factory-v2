@@ -19,4 +19,5 @@ export const rateLimitEvent = (status: "allowed" | "rejected", rateLimitType: st
 export const usageLimitOutput = (sessionId = "agent-1"): string[] => [
   init(sessionId),
   rateLimitEvent("rejected", "five_hour", 1),
+  line({ type: "result", subtype: "success", is_error: true, api_error: "usage_limit_reached", session_id: sessionId }),
 ];

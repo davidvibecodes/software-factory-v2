@@ -31,6 +31,7 @@ export interface SessionDeps {
   };
   print?: (line: string) => void; // one line per step
   saveReport?: (text: string) => Promise<void>;
+  ciWaitMs?: number;
 }
 
 export interface SessionOptions {
@@ -40,6 +41,7 @@ export interface SessionOptions {
   maxIssues?: number;
   weeklyUse?: number; // 0 to 1, when already known before the first run
   stopRequested?: () => Promise<boolean>; // asked between issues
+  watchMs?: number; // set to keep checking the queue while any issue is claimed
 }
 
 export interface SessionReport {
@@ -83,6 +85,10 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     text: "",
   };
   const record = (entry: SessionReport["issues"][number]): void => {
+    // A watching session meets the same skipped issue again on every check.
+    if (report.issues.some((i) => i.number === entry.number && i.outcome === entry.outcome && i.reason === entry.reason)) {
+      return;
+    }
     report.issues.push(entry);
     print(`#${entry.number}: ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ""}`);
   };
@@ -194,7 +200,10 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
       const save = () => update(n, (r) => (r.progress = structuredClone(progress)));
       try {
         return await runIssue(
-          { gh, ws, agent, clock: deps.clock, sessionId: options.sessionId, redact: deps.redact },
+          {
+            gh, ws, agent, clock: deps.clock, sessionId: options.sessionId,
+            redact: deps.redact, ciWaitMs: deps.ciWaitMs,
+          },
           { issueNumber: n, founder: options.founder, progress, save },
         );
       } finally {
@@ -205,6 +214,29 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     if (outcome.kind !== "resume-failed") return outcome;
     await restartClean(n);
     return attempt();
+  };
+
+  const anyClaimed = async (): Promise<boolean> =>
+    (await gh.listIssues()).some(
+      (i) => i.state === "open" && (i.labels.includes("agent:implement") || i.labels.includes("agent:review")),
+    );
+
+  // The ready issues a watching session leaves behind, which a person has to move.
+  const listLeftBehind = async (): Promise<void> => {
+    for (const issue of await gh.listIssues()) {
+      if (issue.state !== "open" || !issue.labels.includes("ready-for-agent")) continue;
+      if (report.issues.some((i) => i.number === issue.number)) continue;
+      const reason = issue.assignees.length ? "it has an assignee" : "it is blocked by an open issue";
+      record({ number: issue.number, outcome: "skipped", reason, dropped: [] });
+    }
+  };
+
+  // Waits for the next check of the queue, noticing a stop request meanwhile.
+  const waitToCheck = async (ms: number): Promise<void> => {
+    const until = deps.clock.now() + ms;
+    while (deps.clock.now() < until && !(await options.stopRequested?.())) {
+      await deps.clock.sleep(Math.min(30_000, until - deps.clock.now()));
+    }
   };
 
   // Saved here and posted to the target. A failure to post never fails the session.
@@ -228,7 +260,16 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
       if (options.maxIssues !== undefined && claimed >= options.maxIssues) return "the issue limit was reached";
 
       const issue = await nextIssue();
-      if (!issue) return "the queue is drained";
+      if (!issue) {
+        if (options.watchMs === undefined) return "the queue is drained";
+        if (!(await anyClaimed())) {
+          await listLeftBehind();
+          return "the queue is drained";
+        }
+        await waitToCheck(options.watchMs);
+        seen.clear();
+        continue;
+      }
       const n = issue.number;
       seen.add(n);
       const sha = await gh.createClaimCommit({

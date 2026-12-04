@@ -59,6 +59,7 @@ export interface GitHubPort {
   // A new commit, unique to this call, that records who holds a claim.
   createClaimCommit(info: ClaimInfo): Promise<string>;
   readClaimCommit(sha: string): Promise<ClaimInfo>;
+  listRefs(prefix: string): Promise<string[]>;
   closePr(pr: number): Promise<void>; // keeps the branch
   findIssueByTitle(title: string): Promise<number | null>; // open issues only
   createIssue(title: string, body: string): Promise<number>;

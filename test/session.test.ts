@@ -216,6 +216,13 @@ describe("manual release", () => {
   });
 });
 
+describe("a Claude error exit", () => {
+  it("is an interruption even when a result event was written", async () => {
+    const h = laptop([{ output: finishedOutput(), commits: 1, errorExit: true }]);
+    expect((await h.start()).stopped).toMatch(/error/);
+  });
+});
+
 describe("someone else's pull request", () => {
   it("still gets a saved issue skipped", async () => {
     const h = laptop([CUT]);

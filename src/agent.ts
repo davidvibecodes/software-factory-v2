@@ -14,6 +14,7 @@ export interface RunResult {
   commits: number;
   needsInfo?: string;
   timedOut?: boolean;
+  errorExit?: boolean; // Claude, or Sandcastle around it, exited with an error
   summary?: string; // what a review or conflict run reports
   inline?: InlineComment[]; // a review run's inline comments
 }

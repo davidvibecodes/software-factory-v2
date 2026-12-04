@@ -23,7 +23,7 @@ export async function agentRun(
   const output = readRunOutput(result.output);
 
   if (result.timedOut) return { result, stop: { kind: "timeout", reason: `the ${kind} run timed out` } };
-  if (output.finished) {
+  if (output.finished && !result.errorExit) {
     if (resume) delete progress.interrupted;
     return { result };
   }
