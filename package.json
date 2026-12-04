@@ -9,12 +9,13 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "check:drift": "tsx scripts/check-drift.ts"
+    "check:drift": "tsx scripts/check-drift.ts",
+    "scenario": "tsx scripts/scenario.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
     "typescript": "^5.9.3",
-    "vitest": "^2.1.9"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@ai-hero/sandcastle": "0.18.0",

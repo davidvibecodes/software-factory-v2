@@ -46,3 +46,13 @@ npm test
 ## Writing issues
 
 An issue is claimed only if its body has `## What to build`, `## Acceptance criteria` and `## Seams` headings (`Seams` may say `none`, with a reason), and a user with write access has commented an Agent Brief. Output from the `to-tickets` skill has neither a `Seams` section nor a brief, so add both or it goes to `needs-info`.
+
+## Real-agent scenarios
+
+```
+npm run scenario -- 1    # drain, on a private Node and a public Python target
+npm run scenario -- 3    # failure paths
+npm run scenario -- 4    # interruptions; asks you to close a terminal once
+```
+
+Each run creates throwaway GitHub repositories, uses your Claude usage window and onboards the laptop, after you type `yes`. Preflight needs this repo clean and up to date with GitHub. Pushing the targets' CI file needs the `workflow` scope on `gh`. The report is saved under `~/.software-factory-scenarios/reports/` and is not posted; the repositories are kept.
