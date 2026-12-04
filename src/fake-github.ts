@@ -1,7 +1,7 @@
-import type { GitHubPort, Issue } from "./github.js";
+import type { CheckStatus, GitHubPort, Issue, LockInfo, MergeResult } from "./github.js";
 
 export interface Event {
-  kind: "createRef" | "deleteRef" | "assign" | "setLabels" | "comment";
+  kind: "createRef" | "deleteRef" | "assign" | "setLabels" | "comment" | "unassign" | "updateRef";
   detail: string;
 }
 
@@ -9,6 +9,16 @@ export interface Event {
 export class FakeGitHub implements GitHubPort {
   readonly events: Event[] = [];
   readonly refs = new Map<string, string>();
+  readonly comments: { number: number; body: string }[] = [];
+  readonly readyPrs: number[] = [];
+  readonly merged: { pr: number; head: string }[] = [];
+  readonly deletedBranches: string[] = [];
+  // Scripts consumed in order, with a quiet default once empty.
+  checkScript: CheckStatus[] = [];
+  mergeScript: MergeResult[] = [];
+  baseScript: string[] = []; // successive answers for the default branch head
+  private base = "base-1";
+  private readonly lockCommits = new Map<string, LockInfo>();
   private readonly issues = new Map<number, Issue>();
 
   constructor(issues: Issue[] = []) {
@@ -49,8 +59,67 @@ export class FakeGitHub implements GitHubPort {
   }
 
   async comment(number: number, body: string): Promise<void> {
-    this.mutate(number).comments.push({ author: "factory", authorPermission: "admin", body });
+    this.issues.get(number)?.comments.push({ author: "factory", authorPermission: "admin", body });
+    this.comments.push({ number, body });
     this.events.push({ kind: "comment", detail: `#${number}` });
+  }
+
+  async unassign(number: number, user: string): Promise<void> {
+    const issue = this.mutate(number);
+    issue.assignees = issue.assignees.filter((a) => a !== user);
+    this.events.push({ kind: "unassign", detail: `#${number} ${user}` });
+  }
+
+  async readRef(ref: string): Promise<string | null> {
+    return this.refs.get(ref) ?? null;
+  }
+
+  async updateRef(ref: string, expected: string, next: string): Promise<boolean> {
+    if (this.refs.get(ref) !== expected) return false;
+    this.refs.set(ref, next);
+    this.events.push({ kind: "updateRef", detail: ref });
+    return true;
+  }
+
+  async deleteRefIfMatches(ref: string, expected: string): Promise<boolean> {
+    if (this.refs.get(ref) !== expected) return false;
+    await this.deleteRef(ref);
+    return true;
+  }
+
+  async createLockCommit(info: LockInfo): Promise<string> {
+    const sha = `lock-${this.lockCommits.size + 1}`;
+    this.lockCommits.set(sha, { ...info });
+    return sha;
+  }
+
+  async readLockCommit(sha: string): Promise<LockInfo> {
+    const info = this.lockCommits.get(sha);
+    if (!info) throw new Error(`lock commit ${sha} cannot be read`);
+    return { ...info };
+  }
+
+  async defaultBranchSha(): Promise<string> {
+    this.base = this.baseScript.shift() ?? this.base;
+    return this.base;
+  }
+
+  async checkStatus(_head: string): Promise<CheckStatus> {
+    return this.checkScript.shift() ?? "green";
+  }
+
+  async markReady(pr: number): Promise<void> {
+    this.readyPrs.push(pr);
+  }
+
+  async squashMerge(pr: number, head: string): Promise<MergeResult> {
+    const result = this.mergeScript.shift() ?? "merged";
+    if (result === "merged") this.merged.push({ pr, head });
+    return result;
+  }
+
+  async deleteBranch(branch: string): Promise<void> {
+    this.deletedBranches.push(branch);
   }
 
   // Test helper: change an issue as a person would, between the runner's steps.

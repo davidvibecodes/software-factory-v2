@@ -1,4 +1,5 @@
 import type { GitHubPort, Issue } from "./github.js";
+import { claimRef } from "./outcomes.js";
 
 export type Outcome =
   | { kind: "none" }
@@ -70,7 +71,7 @@ export type ClaimResult = "claimed" | "lost" | "backed-off";
 
 // Claim protocol: create the ref if absent (the winner), show the claim, re-read, back off if a person changed it.
 export async function claimIssue(gh: GitHubPort, issue: Issue, founder: string, sha: string): Promise<ClaimResult> {
-  const ref = `refs/factory/claims/${issue.number}`;
+  const ref = claimRef(issue.number);
   if (!(await gh.createRefIfAbsent(ref, sha))) return "lost";
 
   await gh.assign(issue.number, founder);
