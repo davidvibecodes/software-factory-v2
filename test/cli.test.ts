@@ -111,6 +111,18 @@ describe("factory run", () => {
   });
 });
 
+describe("a signal to a session that never started", () => {
+  it("leaves the live session's claim alone", async () => {
+    const c = cli([], [{ ...queued(3), labels: ["agent:implement"], assignees: ["david"] }]);
+    c.gh.refs.set("refs/factory/claims/3", "mine");
+    c.state.value.issues[3] = { claimSha: "mine", founder: "david", textHash: "", interruptions: 0 };
+    c.state.value.guard = { pid: 1, bootId: "boot-1" };
+    await c.factory("release-on-signal", "/repo", "2");
+    expect(c.gh.refs.size).toBe(1);
+    expect(c.state.value.guard).toBeDefined();
+  });
+});
+
 describe("factory stop", () => {
   it("stops every session when run outside any repo", async () => {
     const c = cli();

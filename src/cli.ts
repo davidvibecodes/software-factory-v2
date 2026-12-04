@@ -185,6 +185,8 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
       const target = await needTarget(first);
       if (!target) return 1;
       const { deps } = target;
+      // Only the session that holds the guard may release; `second` is the signalled process.
+      if (second !== undefined && (await deps.state.read()).guard?.pid !== Number(second)) return 0;
       await deps.host.stopTaggedProcesses();
       for (const [n, record] of Object.entries((await deps.state.read()).issues)) {
         if (record.claimSha) await interrupt(deps, Number(n), "founder-stop");

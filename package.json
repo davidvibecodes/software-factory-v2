@@ -16,6 +16,10 @@
     "vitest": "^2.1.9"
   },
   "dependencies": {
-    "@ai-hero/sandcastle": "0.18.0"
+    "@ai-hero/sandcastle": "0.18.0",
+    "tsx": "4.23.15"
+  },
+  "bin": {
+    "factory": "bin/factory"
   }
 }
