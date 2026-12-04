@@ -1,0 +1,3 @@
+# An interruption is not a failure
+
+A usage limit, an error exit from Claude, a runner or network error and a founder's own stop are interruptions. An interruption releases the claim and any merge lock, keeps the saved work and ends the session, and it uses no fix attempt, conflict attempt or merge pass. The laptop that holds the saved work resumes the same Claude session in the same working copy. Only the third interruption on one issue, counted per laptop and not counting usage limits or founder stops, sends it to ready-for-human. A 60-minute agent time limit is failed work, not an interruption. A usage limit is recognised from Claude's own rate-limit event, not from error text.

@@ -16,15 +16,19 @@ export async function agentRun(
   workingCopy: string,
   kind: RunKind,
   progress: Progress,
+  save: () => Promise<void> = async () => {},
 ): Promise<{ result: RunResult; stop?: RunStop }> {
   const resume = progress.interrupted?.kind === kind ? progress.interrupted.sessionId : undefined;
-  const result = await agent.run(issueNumber, workingCopy, kind, resume);
+  const result = await agent.run(issueNumber, workingCopy, kind, resume, async (sessionId) => {
+    progress.interrupted = { kind, sessionId };
+    await save();
+  });
   progress.commits += result.commits;
   const output = readRunOutput(result.output);
 
   if (result.timedOut) return { result, stop: { kind: "timeout", reason: `the ${kind} run timed out` } };
   if (output.finished && !result.errorExit) {
-    if (resume) delete progress.interrupted;
+    if (progress.interrupted?.kind === kind) delete progress.interrupted;
     return { result };
   }
   // No session at all means the saved one could not be resumed.

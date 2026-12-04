@@ -20,6 +20,7 @@ export interface Issue {
   assignees: string[];
   authorPermission: Permission;
   blockedBy: number[]; // native dependencies, open or closed
+  openSubIssues?: number;
   comments: Comment[];
 }
 

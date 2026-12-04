@@ -243,3 +243,51 @@ describe("founder stop", () => {
     expect(h.state.value.issues[3].interruptions).toBe(2);
   });
 });
+
+describe("review findings", () => {
+  it("keeps the agent session ID even when the run never returns", async () => {
+    const h = laptop([]);
+    h.deps.agent = {
+      run: async (_n, _wc, _kind, _resume, onSession) => {
+        await onSession!("agent-7");
+        expect(h.state.value.issues[3].progress!.interrupted).toEqual({ kind: "implement", sessionId: "agent-7" });
+        throw new Error("killed");
+      },
+    };
+    await h.start();
+    expect(h.state.value.issues[3].progress!.interrupted?.sessionId).toBe("agent-7");
+  });
+
+  it("resumes an interrupted conflict run without checking the half-merged copy", async () => {
+    const h = laptop([DID, REVIEW, CUT, DID]);
+    h.ws.conflicts = [true];
+    await h.start();
+    h.agent.onRun = async () => void (h.ws.unresolved = false);
+    const report = await h.start();
+    expect(kinds(h)).toEqual(["implement", "review", "conflict", "conflict"]);
+    expect(report.issues[0].outcome).toBe("merged");
+  });
+
+  it("does not resume an issue whose blocker was closed as not planned", async () => {
+    const h = laptop([LIMIT], [{ ...queued(3), blockedBy: [1] }, { ...queued(1), labels: [], state: "closed", stateReason: "completed" }]);
+    await h.start();
+    h.gh.personEdit(1, (i) => (i.stateReason = "not_planned"));
+    await h.start();
+    expect(h.agent.runs).toHaveLength(1);
+  });
+
+  it("still reports when GitHub fails between issues", async () => {
+    const h = laptop([DID, REVIEW]);
+    const saved: string[] = [];
+    h.deps.saveReport = async (text) => void saved.push(text);
+    const list = h.gh.listIssues.bind(h.gh);
+    h.gh.listIssues = async () => {
+      if (h.gh.merged.length) throw new Error("GitHub is down");
+      return list();
+    };
+    const report = await h.start();
+    expect(report.stopped).toContain("GitHub is down");
+    expect(saved[0]).toContain("#3: merged");
+    expect(h.state.value.guard).toBeUndefined();
+  });
+});

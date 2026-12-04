@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+
+  design-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # DESIGN_REPO_TOKEN: a fine-grained token with read-only contents access to the design repo.
+      - uses: actions/checkout@v4
+        with:
+          repository: davidvibecodes/software-factory-design-v2
+          ref: main
+          path: design
+          token: ${{ secrets.DESIGN_REPO_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run check:drift -- design

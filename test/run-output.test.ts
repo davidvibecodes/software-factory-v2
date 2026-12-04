@@ -14,6 +14,10 @@ describe("reading a run's raw output", () => {
     expect(readRunOutput(usageLimitOutput())).toMatchObject({ finished: false, usageLimit: true });
   });
 
+  it("judges the last iteration, not an earlier one's result", () => {
+    expect(readRunOutput([...finishedOutput("a"), ...cutOutput("b")]).finished).toBe(false);
+  });
+
   it("does not call a run limited when it went on to succeed, as on extra usage", () => {
     const lines = [rateLimitEvent("rejected", "five_hour", 1), ...finishedOutput()];
     expect(readRunOutput(lines)).toMatchObject({ finished: true, usageLimit: false });

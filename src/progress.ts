@@ -7,6 +7,7 @@ export interface Progress {
   commits: number;
   implemented: boolean;
   review?: { summary?: string; inline?: InlineComment[] };
+  checked?: boolean; // the check passed before the pull request
   reviewPosted: boolean;
   checkFixUsed: boolean;
   mergeFixUsed: boolean;

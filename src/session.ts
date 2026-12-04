@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AgentProvider, RunKind } from "./agent.js";
-import { claimIssue, parseBlockedBy, selectNextIssue } from "./claim.js";
+import { blockingState, claimIssue, selectNextIssue } from "./claim.js";
 import type { Clock } from "./clock.js";
 import { FACTORY_MARKER } from "./factory-comment.js";
 import type { GitHubPort, Issue } from "./github.js";
@@ -95,11 +95,11 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
 
   // Every run is cleaned up after, logged, and watched for the usage figures a Claude call reports.
   const agent: AgentProvider = {
-    run: async (n, workingCopy, kind = "implement", resume) => {
+    run: async (n, workingCopy, kind = "implement", resume, onSession) => {
       print(`#${n}: ${kind} run`);
       let result;
       try {
-        result = await deps.agent.run(n, workingCopy, kind, resume);
+        result = await deps.agent.run(n, workingCopy, kind, resume, onSession);
       } finally {
         await host.stopTaggedProcesses();
       }
@@ -148,9 +148,8 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
         continue;
       }
       if (textHash(issue) !== record.textHash) continue;
-      const blockers = [...issue.blockedBy, ...parseBlockedBy(issue.body)];
-      const open = await Promise.all(blockers.map(async (b) => (await gh.getIssue(b)).state === "open"));
-      if (!open.includes(true)) return issue;
+      // A blocked one is left to queue selection, which reports why.
+      if (!issue.openSubIssues && !(await blockingState(gh, issue))) return issue;
     }
     return undefined;
   };
@@ -226,7 +225,11 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     for (const issue of await gh.listIssues()) {
       if (issue.state !== "open" || !issue.labels.includes("ready-for-agent")) continue;
       if (report.issues.some((i) => i.number === issue.number)) continue;
-      const reason = issue.assignees.length ? "it has an assignee" : "it is blocked by an open issue";
+      const reason = issue.assignees.length
+        ? "it has an assignee"
+        : issue.openSubIssues
+          ? "it has open sub-issues"
+          : "it is blocked by an open issue";
       record({ number: issue.number, outcome: "skipped", reason, dropped: [] });
     }
   };
@@ -323,7 +326,10 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
   };
 
   try {
-    report.stopped = await loop();
+    report.stopped = await loop().catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      return `stopped by an error: ${message}`;
+    });
     await publish();
     return report;
   } finally {

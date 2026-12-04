@@ -28,6 +28,7 @@ export interface MergeTarget {
   branch: string;
   workingCopy: string;
   progress?: Progress;
+  save?: () => Promise<void>;
 }
 
 // "interrupted" and "default-branch-red" leave the claim in place for the caller to release.
@@ -78,7 +79,7 @@ export async function mergeFlow(deps: MergeDeps, target: MergeTarget): Promise<M
   };
 
   const agentRun = async (kind: RunKind): Promise<{ stop?: Step; summary?: string }> => {
-    const { result, stop } = await runAgent(deps.agent, issueNumber, target.workingCopy, kind, progress);
+    const { result, stop } = await runAgent(deps.agent, issueNumber, target.workingCopy, kind, progress, target.save);
     if (!stop) return { summary: result.summary };
     if (stop.kind === "timeout") return { stop: human(stop.reason) };
     if (stop.kind === "resume-failed") return { stop: { next: "resume-failed" } };

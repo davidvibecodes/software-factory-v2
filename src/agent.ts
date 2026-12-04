@@ -20,5 +20,12 @@ export interface RunResult {
 }
 
 export interface AgentProvider {
-  run(issueNumber: number, workingCopy: string, kind?: RunKind, resume?: string): Promise<RunResult>;
+  // onSession is called as soon as Claude's session ID is known, so that it survives a run that never returns.
+  run(
+    issueNumber: number,
+    workingCopy: string,
+    kind?: RunKind,
+    resume?: string,
+    onSession?: (sessionId: string) => Promise<void>,
+  ): Promise<RunResult>;
 }

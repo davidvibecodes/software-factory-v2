@@ -20,6 +20,8 @@ export function readRunOutput(lines: string[]): RunOutput {
       continue;
     }
     if (typeof event?.session_id === "string") out.sessionId = event.session_id;
+    // Each iteration starts afresh, so an earlier one's result says nothing about this one.
+    if (event?.type === "system" && event.subtype === "init") result = undefined;
     if (event?.type === "result") {
       result = event;
       if (event.usage) {

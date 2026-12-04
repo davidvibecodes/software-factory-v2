@@ -19,5 +19,5 @@ Single-context layout: `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/a
 ## Where the design is authoritative
 
 - The design repo is the authority for `GLOSSARY.md` and `docs/adr/`. Make a change there first.
-- This repo holds copies of both. Copy a change across in the same session. A test in this repo fails while its copies differ from the design repo's `main`. That test is not built yet.
+- This repo holds copies of both. Copy a change across in the same session. `npm test` fails while the copies differ from the snapshot in `test/fixtures/design/`, and CI fails while the copies or the snapshot differ from the design repo's `main`. Refresh the snapshot with `npm run check:drift -- <design-checkout> --update`.
 - Refer to tickets by their name with a link, not by bare number.

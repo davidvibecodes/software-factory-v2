@@ -110,13 +110,16 @@ export function realWorkspace(dirs: TargetDirs, tag: string, issueNumber: number
       // What the branch or the agent changed, committed or not, since it left the default branch.
       const touched = async (...paths: string[]) => {
         const changed = await git(path, "diff", "--name-only", "--no-renames", since, "--", ...paths);
+        const committed = await git(path, "diff", "--name-only", "--no-renames", since, "HEAD", "--", ...paths);
         const added = await git(path, "ls-files", "--others", "--exclude-standard", "--", ...paths);
-        return [...new Set(`${changed}\n${added}`.split("\n").filter(Boolean))];
+        return [...new Set(`${committed}\n${changed}\n${added}`.split("\n").filter(Boolean))];
       };
       const dropped: string[] = [];
       for (const file of await touched(...LOCKED_PATHS)) {
         const original = await show(path, from, file);
-        if ((await show(path, "HEAD", file)) === original) continue;
+        const onDisk = existsSync(join(path, file)) ? readFileSync(join(path, file), "utf8") : null;
+        // Committed or not.
+        if ((await show(path, "HEAD", file)) === original && onDisk === original) continue;
         if (original === null) await git(path, "rm", "-rf", "--ignore-unmatch", "--", file);
         else await git(path, "checkout", from, "--", file);
         if (original === null) rmSync(join(path, file), { force: true });
@@ -124,8 +127,11 @@ export function realWorkspace(dirs: TargetDirs, tag: string, issueNumber: number
       }
       for (const file of await touched(...INSTRUCTION_FILES)) {
         const current = existsSync(join(path, file)) ? readFileSync(join(path, file), "utf8") : null;
-        const restored = restoreSkillsSection(current, await show(path, from, file));
-        if (restored === null || restored === current) continue;
+        const original = await show(path, from, file);
+        const committed = await show(path, "HEAD", file);
+        const restored = restoreSkillsSection(current, original);
+        // Neither the working copy nor what is committed may differ in that section.
+        if (restored === null || (restored === current && restoreSkillsSection(committed, original) === committed)) continue;
         writeFileSync(join(path, file), restored);
         await git(path, "add", "--", file);
         dropped.push(`${file} (Agent skills section)`);
@@ -137,6 +143,10 @@ export function realWorkspace(dirs: TargetDirs, tag: string, issueNumber: number
     },
     hasChanges: async () => (await exec("git", ["diff", "--quiet", `${await base()}...HEAD`], { cwd: path })).code !== 0,
     runCheck: async () => {
+      // Only what will be pushed is checked. Leftovers are stashed, not lost; ignored files stay.
+      if (await git(path, "status", "--porcelain")) {
+        await git(path, "stash", "push", "--include-untracked", "-m", `factory: uncommitted before check, #${issueNumber}`);
+      }
       const commands = await commandsFromDefault(dirs.clone, await base());
       return shell(commands.check, path, tag, log("check.log"));
     },

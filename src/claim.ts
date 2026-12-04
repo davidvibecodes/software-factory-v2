@@ -32,6 +32,30 @@ export interface SelectOptions {
   exclude?: Set<number>; // already dealt with by this session
 }
 
+export interface Blocking {
+  kind: "open" | "not-planned" | "unreadable";
+  reason: string;
+}
+
+// What still blocks an issue, from native dependencies and its "Blocked by" section; null when nothing does.
+export async function blockingState(gh: GitHubPort, issue: Issue): Promise<Blocking | null> {
+  let open: Blocking | null = null;
+  let notPlanned: Blocking | null = null;
+  for (const n of new Set([...issue.blockedBy, ...parseBlockedBy(issue.body)])) {
+    let blocker: Issue;
+    try {
+      blocker = await gh.getIssue(n);
+    } catch {
+      return { kind: "unreadable", reason: `blocker #${n} cannot be read` };
+    }
+    if (blocker.state === "open") open = { kind: "open", reason: `waiting on open #${n}` };
+    else if (blocker.stateReason === "not_planned") {
+      notPlanned = { kind: "not-planned", reason: "a blocker was closed as not planned" };
+    }
+  }
+  return notPlanned ?? open;
+}
+
 // Returns the next issue the session may claim, in queue order (lowest number first).
 export async function selectNextIssue(gh: GitHubPort, opts: SelectOptions): Promise<Outcome> {
   const candidates = (await gh.listIssues())
@@ -48,21 +72,13 @@ export async function selectNextIssue(gh: GitHubPort, opts: SelectOptions): Prom
     const problem = contractProblem(issue);
     if (problem) return { kind: "needs-info", issue, reason: problem };
 
-    const blockers = [...new Set([...issue.blockedBy, ...parseBlockedBy(issue.body)])];
-    let waiting: string | null = null;
-    let blocked = false;
-    for (const n of blockers) {
-      let blocker: Issue;
-      try {
-        blocker = await gh.getIssue(n);
-      } catch {
-        return { kind: "needs-info", issue, reason: `blocker #${n} cannot be read` };
-      }
-      if (blocker.state === "open") waiting = `waiting on open #${n}`;
-      else if (blocker.stateReason === "not_planned") blocked = true;
-    }
-    if (blocked) return { kind: "skipped", issue, reason: "a blocker was closed as not planned" };
-    if (waiting) continue;
+    // The factory works on leaf issues, not on a whole parent.
+    if (issue.openSubIssues) continue;
+
+    const blocking = await blockingState(gh, issue);
+    if (blocking?.kind === "unreadable") return { kind: "needs-info", issue, reason: blocking.reason };
+    if (blocking?.kind === "not-planned") return { kind: "skipped", issue, reason: blocking.reason };
+    if (blocking) continue;
     return { kind: "claimable", issue };
   }
   return { kind: "none" };

@@ -123,6 +123,18 @@ describe("a signal to a session that never started", () => {
   });
 });
 
+describe("a live session on the target", () => {
+  it.each(["run", "preflight", "onboard"])("is not disturbed by %s", async (command) => {
+    const c = cli();
+    c.state.value.guard = { pid: 999, bootId: "boot-1" };
+    c.host.alive.add(999);
+    expect(await c.factory(command, "/repo")).toBe(1);
+    expect(c.w.target.ran).toEqual([]);
+    expect(c.w.target.cloned).toBe(false);
+    expect(c.text()).toContain("already running");
+  });
+});
+
 describe("factory stop", () => {
   it("stops every session when run outside any repo", async () => {
     const c = cli();

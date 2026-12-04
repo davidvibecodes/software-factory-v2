@@ -3,6 +3,7 @@ import { claudeCode, run } from "@ai-hero/sandcastle";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import type { AgentProvider, InlineComment, RunKind, RunResult } from "../agent.js";
 import { logPath } from "../logs.js";
+import { readRunOutput } from "../run-output.js";
 import { exec, git, must } from "./exec.js";
 import { checkLogPath, defaultBranch, issueTextPath, type TargetDirs } from "./workspace.js";
 
@@ -96,7 +97,8 @@ async function settingsFor(model: string, effort: string) {
 
 export function realAgent(dirs: TargetDirs, tag: string, options: { runMinutes: number; iterations: number }): AgentProvider {
   return {
-    run: async (issueNumber, workingCopy, kind = "implement", resume): Promise<RunResult> => {
+    run: async (issueNumber, workingCopy, kind = "implement", resume, onSession): Promise<RunResult> => {
+      let announced: Promise<void> | undefined;
       const { model, effort } = MODELS[kind];
       const { forced, settings } = await settingsFor(model, effort);
       const base = `origin/${await defaultBranch(dirs.clone)}`;
@@ -127,7 +129,10 @@ export function realAgent(dirs: TargetDirs, tag: string, options: { runMinutes: 
             type: "file",
             path: logPath(dirs.logs, issueNumber, `${kind}-${Date.now()}.log`),
             onAgentStreamEvent: (event) => {
-              if (event.type === "raw") output.push(event.line);
+              if (event.type !== "raw") return;
+              output.push(event.line);
+              const sessionId = readRunOutput([event.line]).sessionId;
+              if (sessionId && onSession) announced ??= onSession(sessionId);
             },
           },
         });
@@ -137,6 +142,7 @@ export function realAgent(dirs: TargetDirs, tag: string, options: { runMinutes: 
         for (const [name, value] of tokens) if (value !== undefined) process.env[name] = value;
       }
 
+      await announced;
       const counted = await exec("git", ["rev-list", "--count", "--no-merges", `${before}..HEAD`, `^${base}`], { cwd: workingCopy });
       const text = resultText(output);
       return {

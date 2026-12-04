@@ -35,7 +35,7 @@ export async function runIssue(
   const branch = branchFor(founder, issueNumber);
   const dropped = new Set<string>();
   const run = async (kind: RunKind) => {
-    const { result, stop } = await agentRun(agent, issueNumber, ws.path, kind, progress);
+    const { result, stop } = await agentRun(agent, issueNumber, ws.path, kind, progress, save);
     await save();
     const mapped: Stop | undefined =
       stop?.kind === "timeout" ? { kind: "human", reason: stop.reason } : stop;
@@ -88,7 +88,13 @@ export async function runIssue(
       await save();
     }
 
-    return checkWithOneFix();
+    // Past this point the merge flow verifies; a resumed copy may be part way through a merge.
+    if (progress.checked) return null;
+    const failed = await checkWithOneFix();
+    if (failed) return failed;
+    progress.checked = true;
+    await save();
+    return null;
   };
 
   const draftPr = () => ensureDraftPr(gh, branch, issueNumber);
@@ -116,7 +122,7 @@ export async function runIssue(
     }
     const prNumber = await draftPr();
     await postReview(prNumber);
-    const merged = await mergeFlow(deps, { issueNumber, prNumber, branch, workingCopy: ws.path, progress });
+    const merged = await mergeFlow(deps, { issueNumber, prNumber, branch, workingCopy: ws.path, progress, save });
     await save();
     return { ...merged, dropped: [...new Set([...dropped, ...merged.dropped])] };
   }

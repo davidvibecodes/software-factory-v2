@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { guardIsLive } from "./guard.js";
 import { interrupt } from "./interrupt.js";
 import { MERGE_LOCK_REF } from "./merge-lock.js";
 import { onboard } from "./onboard.js";
@@ -71,6 +72,12 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
     if (!target) world.print("not a repository with a GitHub remote");
     return target;
   };
+  // Preflight and onboarding rewrite the factory's clone, so they wait for a running session to end.
+  const isBusy = async ({ deps }: CliTarget): Promise<boolean> => {
+    const busy = await guardIsLive((await deps.state.read()).guard, deps.host);
+    if (busy) world.print("a session is already running for this target");
+    return busy;
+  };
   const printPreflight = ({ failures, warnings }: PreflightResult): void => {
     for (const warning of warnings) world.print(`warning: ${warning}`);
     for (const f of failures) world.print(`FAIL: ${f.problem}\n  fix: ${f.fix}`);
@@ -82,6 +89,7 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
     case "preflight": {
       const target = first ? await needTarget(first) : null;
       if (first && !target) return 1;
+      if (target && (await isBusy(target))) return 1;
       const { fs, probes, paths } = target ?? (await world.openLaptop());
       if (command === "onboard") {
         await onboard(fs, probes, paths, world, target?.target);
@@ -100,6 +108,7 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
       world.onSignals(first);
       const target = await needTarget(first);
       if (!target) return 1;
+      if (await isBusy(target)) return 1;
       const { fs, probes, paths, deps, settings } = target;
       const checked = await preflight(fs, probes, paths, target.target);
       printPreflight(checked);

@@ -50,7 +50,9 @@ export function realGitHub(repo: string, clone: string): GitHubPort {
       comments.push({ author: c.user.login, authorPermission: await permission(c.user.login), body: c.body ?? "" });
     }
     const blockedBy = open ? await pages(`${base}/issues/${raw.number}/dependencies/blocked_by`) : [];
+    const subIssues = open ? await pages(`${base}/issues/${raw.number}/sub_issues`) : [];
     return {
+      openSubIssues: subIssues.filter((s: any) => s.state === "open").length,
       number: raw.number,
       body: raw.body ?? "",
       state: raw.state,

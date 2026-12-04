@@ -39,7 +39,8 @@ export class FakeWorkspace implements WorkspacePort {
 
   async mergeDefaultBranch() {
     this.merges++;
-    const conflicts = this.conflicts.shift() ?? false;
+    // A merge left half done is reported as conflicts again.
+    const conflicts = this.unresolved || (this.conflicts.shift() ?? false);
     if (conflicts) this.unresolved = true;
     return { baseSha: await this.gh.defaultBranchSha(), conflicts };
   }
@@ -58,7 +59,8 @@ export class FakeWorkspace implements WorkspacePort {
 
   async runCheck(): Promise<CheckResult> {
     await this.onCheck();
-    return this.checks.shift() ?? "green";
+    // Conflict markers would fail any check.
+    return this.unresolved ? "red" : (this.checks.shift() ?? "green");
   }
 
   async runCheckOnDefaultBranch() {

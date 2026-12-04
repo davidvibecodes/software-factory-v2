@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readTree } from "../src/drift-tree.js";
 import { driftedFiles } from "../src/drift.js";
 
 describe("driftedFiles", () => {
@@ -21,5 +22,13 @@ describe("driftedFiles", () => {
   it("ignores files outside GLOSSARY.md and docs/adr", () => {
     expect(driftedFiles({ "README.md": "a" }, { "README.md": "b" })).toEqual([]);
     expect(driftedFiles({ "docs/agents/triage.md": "a" }, {})).toEqual([]);
+  });
+});
+
+describe("this repo's copies", () => {
+  it("match the snapshot of the design repo", () => {
+    const snapshot = readTree("test/fixtures/design");
+    expect(Object.keys(snapshot).length).toBeGreaterThan(1);
+    expect(driftedFiles(readTree("."), snapshot)).toEqual([]);
   });
 });

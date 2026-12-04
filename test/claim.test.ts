@@ -57,6 +57,12 @@ describe("selectNextIssue", () => {
     expect(r.kind === "needs-info" && r.reason).toMatch(/write access/);
   });
 
+  it("leaves a parent with open sub-issues alone and takes the next", async () => {
+    const gh = new FakeGitHub([issue(1, { openSubIssues: 2 }), issue(2)]);
+    const r = await selectNextIssue(gh, { closedByOpenWriterPr: none });
+    expect(r.kind === "claimable" && r.issue.number).toBe(2);
+  });
+
   it("waits behind an open blocker", async () => {
     const gh = new FakeGitHub([issue(1), issue(2, { blockedBy: [1] })]);
     const r = await selectNextIssue(gh, { closedByOpenWriterPr: none });
