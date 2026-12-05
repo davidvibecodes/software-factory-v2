@@ -11,7 +11,7 @@ Run `scripts/setup-wizard.sh`, or do these by hand:
 3. Set `git config --global user.name` and `user.email`.
 4. Run `gh auth login`.
 5. Run `claude` and sign in with your own Pro account. Do not set `ANTHROPIC_API_KEY`.
-6. Clone this repo, keep it up to date and free of local changes, then run `npm ci` and `npm link`.
+6. Clone this repo, keep it up to date and free of local changes, then run `npm ci` and `npm link`. If `npm link` fails with `EACCES`, run `mkdir -p ~/.local/bin && ln -s "$PWD/bin/factory" ~/.local/bin/factory` instead, with `~/.local/bin` on your `PATH`.
 7. Run `factory onboard`. In WSL, other plugins and personal skills must be off; onboarding shows the change for synced ones and writes it only after you type `yes`.
 
 ## Target setup

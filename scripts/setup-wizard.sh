@@ -201,6 +201,9 @@ finish() {
 run_wizard() {
 
 TOTAL_STAGES=6
+# The repo's own command, so that the wizard works before `factory` is on PATH.
+FACTORY="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/factory"
+FAILED=0
 
 banner "Software factory laptop setup"
 
@@ -248,20 +251,24 @@ stage "Onboard"
 say "Links the skills and shows any settings change before writing it."
 ask TARGET_PATH "Path to a target repo (Enter to skip):"
 if [[ -n "$TARGET_PATH" ]]; then
-  factory onboard "$TARGET_PATH" || warn "onboarding did not finish"
+  "$FACTORY" onboard "$TARGET_PATH" || { FAILED=1; warn "onboarding did not finish"; }
 else
-  factory onboard || warn "onboarding did not finish"
+  "$FACTORY" onboard || { FAILED=1; warn "onboarding did not finish"; }
 fi
 pause
 
 stage "Preflight"
 if [[ -n "$TARGET_PATH" ]]; then
-  factory preflight "$TARGET_PATH" || warn "preflight failed: apply the fixes it printed and run this again"
+  "$FACTORY" preflight "$TARGET_PATH" || { FAILED=1; warn "preflight failed: apply the fixes it printed and run this again"; }
 else
-  factory preflight || warn "preflight failed: apply the fixes it printed and run this again"
+  "$FACTORY" preflight || { FAILED=1; warn "preflight failed: apply the fixes it printed and run this again"; }
 fi
 pause
 
+if (( FAILED )); then
+  warn "setup is not complete: fix what is listed above and run this again"
+  return 1
+fi
 finish
 }
 
