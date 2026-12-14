@@ -12,6 +12,9 @@ export type IssueOutcome = MergeOutcome | { kind: "needs-info"; reason: string; 
 export const branchFor = (founder: string, issueNumber: number): string =>
   `factory/${founder}/issue-${issueNumber}`;
 
+// Changed lines above which a review run follows the implement run. The project settings file can set it.
+export const DEFAULT_REVIEW_LINES = 400;
+
 type Stop =
   | { kind: "human"; reason: string }
   | { kind: "needs-info"; reason: string }
@@ -30,7 +33,15 @@ export async function runIssue(
     progress = newProgress(),
     save = async () => {},
     resumeFrom,
-  }: { issueNumber: number; founder: string; progress?: Progress; save?: () => Promise<void>; resumeFrom?: string },
+    reviewLines = DEFAULT_REVIEW_LINES,
+  }: {
+    issueNumber: number;
+    founder: string;
+    progress?: Progress;
+    save?: () => Promise<void>;
+    resumeFrom?: string;
+    reviewLines?: number;
+  },
 ): Promise<IssueOutcome> {
   const { gh, ws, agent, redact } = deps;
   // A handed-over issue continues on the branch its handover named, which was pushed before the handover.
@@ -86,13 +97,19 @@ export async function runIssue(
       await save();
     }
 
+    // The review run follows only a change above the threshold. The decision is kept, so a resume does not make it again.
     if (!progress.review) {
-      await gh.setLabels(issueNumber, ["agent:review"], ["agent:implement"]);
-      const { result, stop } = await run("review");
-      if (stop) return stop;
-      progress.review = { summary: result.summary, inline: result.inline };
-      await gh.setLabels(issueNumber, ["agent:implement"], ["agent:review"]);
-      await save();
+      if ((await ws.changedLines()) <= reviewLines) {
+        progress.review = {};
+        await save();
+      } else {
+        await gh.setLabels(issueNumber, ["agent:review"], ["agent:implement"]);
+        const { result, stop } = await run("review");
+        if (stop) return stop;
+        progress.review = { summary: result.summary, inline: result.inline };
+        await gh.setLabels(issueNumber, ["agent:implement"], ["agent:review"]);
+        await save();
+      }
     }
 
     // Past this point the merge flow verifies; a resumed copy may be part way through a merge.

@@ -13,7 +13,8 @@ describe("merge flow", () => {
     expect(ws.removed).toBe(true);
     expect(gh.refs.size).toBe(0);
     expect((await gh.getIssue(3)).labels).toEqual([]);
-    expect(gh.events.filter((e) => e.kind === "comment")).toEqual([]);
+    // The only comment is the redacted check summary on the pull request.
+    expect(gh.events.filter((e) => e.kind === "comment")).toEqual([{ kind: "comment", detail: "#10" }]);
   });
 });
 
@@ -82,7 +83,9 @@ describe("conflicts", () => {
     agent.onRun = async () => void (ws.unresolved = false);
     expect((await run()).kind).toBe("merged");
     expect(kinds(agent)).toEqual(["conflict"]);
-    expect(gh.comments).toEqual([{ number: 10, body: expect.stringContaining("kept both; ***") }]);
+    expect(gh.comments.filter((c) => !c.body.includes("Check output"))).toEqual([
+      { number: 10, body: expect.stringContaining("kept both; ***") },
+    ]);
   });
 
   it("hands over an unresolved conflict", async () => {

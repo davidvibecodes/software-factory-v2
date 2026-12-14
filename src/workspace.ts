@@ -21,6 +21,10 @@ export interface WorkspacePort {
   // Whether the issue branch still differs from the default branch.
   hasChanges(): Promise<boolean>;
   runCheck(): Promise<CheckResult>;
+  // The output of the last check run, for the redacted summary posted on the pull request.
+  lastCheckOutput(): string;
+  // Added plus removed lines of the issue branch against the default branch. Binary files count as nothing.
+  changedLines(): Promise<number>;
   // Setup and check on the current default branch alone.
   runCheckOnDefaultBranch(): Promise<CheckResult>;
   // Returns the pushed head, or null when the lease was rejected.

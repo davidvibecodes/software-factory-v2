@@ -1,6 +1,7 @@
 import type { AgentProvider, RunKind } from "./agent.js";
 import { agentRun as runAgent, type InterruptCause } from "./agent-run.js";
 import type { Clock } from "./clock.js";
+import { checkSummary } from "./check-summary.js";
 import { factoryComment } from "./factory-comment.js";
 import type { CheckStatus, GitHubPort } from "./github.js";
 import { acquireMergeLock, type MergeLock } from "./merge-lock.js";
@@ -106,6 +107,8 @@ export async function mergeFlow(deps: MergeDeps, target: MergeTarget): Promise<M
     if (!(await lock.renew())) return { next: "new-pass" };
     const head = await ws.pushWithLease();
     if (head === null) return human("someone else changed the issue branch");
+    // The check that passed on this head, redacted, so a person can see what it ran.
+    await gh.comment(prNumber, factoryComment(checkSummary(ws.lastCheckOutput(), deps.redact)));
     if (summary) await gh.comment(prNumber, factoryComment(`Conflicts resolved:\n\n${deps.redact(summary)}`));
 
     const ci = await waitForChecks(head);

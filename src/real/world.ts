@@ -104,10 +104,11 @@ async function openTarget(env: Record<string, string | undefined>, path: string 
       state: fileState(join(root, "state.json")),
       ledger: stateLedger(realStateRepo(paths.stateCopy), repo),
       host: realHost(repo, dirs.clone),
-      agent: realAgent(dirs, repo, { runMinutes: settings.runMinutes ?? 60, iterations }),
+      agent: realAgent(dirs, repo, { runMinutes: settings.runMinutes ?? 60, iterations, lean: settings.lean === true }),
       workspaceFor: (n) => realWorkspace(dirs, repo, n),
       redact: makeRedactor(secretValues(process.env, readUntracked(dirs.untracked))),
       ciWaitMs: (settings.ciWaitMinutes ?? 30) * 60_000,
+      reviewLines: Number.isInteger(settings.reviewLines) && settings.reviewLines! > 0 ? settings.reviewLines : undefined,
       logs: {
         deleteOld: async () => deleteOldLogs(dirs.logs, Date.now(), settings.logDays),
         raw: async (n, kind, lines) => void writeLog(dirs.logs, n, `${kind}.raw.jsonl`, `${lines.join("\n")}\n`),

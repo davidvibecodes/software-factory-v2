@@ -41,6 +41,8 @@ export interface SessionDeps {
   copies?: SyncCopies;
   // The interruption counts shared by every laptop, from the state repository.
   ledger?: InterruptionLedger;
+  // Changed lines above which a review run follows the implement run. Default 400.
+  reviewLines?: number;
 }
 
 // This founder's presence marker. The publisher writes it; the target and version go in its record.
@@ -320,7 +322,14 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
             gh, ws, agent, clock: deps.clock, sessionId: options.sessionId,
             redact: deps.redact, ciWaitMs: deps.ciWaitMs,
           },
-          { issueNumber: n, founder: options.founder, progress, save, resumeFrom: current.branch },
+          {
+            issueNumber: n,
+            founder: options.founder,
+            progress,
+            save,
+            resumeFrom: current.branch,
+            reviewLines: deps.reviewLines,
+          },
         );
       } finally {
         await save();

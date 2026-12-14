@@ -18,6 +18,8 @@ export interface Settings {
   ciWaitMinutes?: number;
   logDays?: number;
   watchMinutes?: number; // the monitor cycle, ten minutes by default
+  reviewLines?: number; // changed lines above which a review run follows the implement run, 400 by default
+  lean?: boolean; // the lean run profile: Claude starts without MCP servers. Off until a measured run decides it
 }
 
 export interface Laptop {
