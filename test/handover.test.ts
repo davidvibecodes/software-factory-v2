@@ -74,14 +74,14 @@ describe("handover", () => {
 
 describe("a pending handover", () => {
   it("is read from the factory's own comments only", () => {
-    const comment = { author: "factory", authorPermission: "write", body: handoverComment("factory/a/issue-3", HASH) };
+    const comment = { author: "factory", authorPermission: "write" as const, body: handoverComment("factory/a/issue-3", HASH) };
     expect(pendingHandover({ comments: [comment] })).toEqual({ branch: "factory/a/issue-3", textHash: HASH });
-    const quoted = { author: "david", authorPermission: "write", body: `Handed over: saved work is on \`factory/a/issue-3\` for issue text \`${HASH}\`` };
+    const quoted = { author: "david", authorPermission: "write" as const, body: `Handed over: saved work is on \`factory/a/issue-3\` for issue text \`${HASH}\`` };
     expect(pendingHandover({ comments: [quoted] })).toBeNull();
   });
 
   it("keeps the issue out of the queue, so it is never built again from scratch", async () => {
-    const handed = { ...queued(3), comments: [{ author: "factory", authorPermission: "write", body: handoverComment("factory/david/issue-3", HASH) }] };
+    const handed = { ...queued(3), comments: [{ author: "factory", authorPermission: "write" as const, body: handoverComment("factory/david/issue-3", HASH) }] };
     const gh = new FakeGitHub([handed]);
     expect(await selectNextIssue(gh, { closedByOpenWriterPr: new Set() })).toEqual({ kind: "none" });
   });
