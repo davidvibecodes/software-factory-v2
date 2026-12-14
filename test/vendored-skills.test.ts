@@ -1,12 +1,25 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-describe("vendored skills", () => {
-  it("holds all 27 skills with the upstream licence and source commit", () => {
-    const names = readdirSync("skills", { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+// The skills copy the monitor syncs from the skills repository at the tag in skills.pin (src/real/world.ts, skillsCopy).
+// The copy exists only on a laptop that has run `factory onboard`, so the content check is skipped elsewhere (CI, a fresh clone).
+const pin = readFileSync("skills.pin", "utf8").trim();
+const copy = join(homedir(), ".software-factory", "skills");
+
+describe("skills pin", () => {
+  it("pins the tag the skills were vendored from", () => {
+    expect(pin).toBe("v58af1d7");
+  });
+});
+
+describe("skills copy", () => {
+  it.skipIf(!existsSync(copy))("holds all 27 skills with the licence and source commit at the pinned tag", () => {
+    const names = readdirSync(copy, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
     expect(names).toHaveLength(27);
-    for (const name of names) expect(existsSync(`skills/${name}/SKILL.md`)).toBe(true);
-    expect(existsSync("skills/LICENSE")).toBe(true);
-    expect(readFileSync("skills/SOURCE", "utf8")).toContain("58af1d7");
+    for (const name of names) expect(existsSync(join(copy, name, "SKILL.md"))).toBe(true);
+    expect(existsSync(join(copy, "LICENSE"))).toBe(true);
+    expect(readFileSync(join(copy, "SOURCE"), "utf8")).toContain(pin.replace(/^v/, ""));
   });
 });
