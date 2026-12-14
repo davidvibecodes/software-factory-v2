@@ -1,4 +1,4 @@
-import { isOtherPlugin, readSettings, settingsPath, skillNames } from "./claude-settings.js";
+import { isOtherPlugin, readSettings, settingsPath, skillLinks } from "./claude-settings.js";
 import type { LaptopFs, Paths, Probes, TargetProbes } from "./probes.js";
 import { missingDocs, requiredLabels } from "./target-contract.js";
 
@@ -8,13 +8,16 @@ export interface Terminal {
 }
 
 // Safe to run again. It never overwrites a founder's own files and never commits to a target.
+// `sync` brings the laptop's copies up to date first, so that the skills can be linked from them.
 export async function onboard(
   fs: LaptopFs,
   probes: Probes,
   paths: Paths,
   io: Terminal,
   target?: TargetProbes,
+  sync?: () => Promise<string[]>,
 ): Promise<void> {
+  for (const line of (await sync?.()) ?? []) io.print(line);
   await linkSkills(fs, paths, io);
   await switchOffSynced(fs, probes, paths, io);
 
@@ -49,12 +52,11 @@ export async function onboard(
 async function linkSkills(fs: LaptopFs, paths: Paths, io: Terminal): Promise<void> {
   const personal = `${paths.home}/.claude/skills`;
   await fs.mkdirp(personal);
-  for (const name of await skillNames(fs, paths)) {
+  for (const { name, path } of await skillLinks(fs, paths)) {
     const link = `${personal}/${name}`;
-    const target = `${paths.factoryRepo}/skills/${name}`;
-    if ((await fs.readLink(link)) === target) continue;
+    if ((await fs.readLink(link)) === path) continue;
     if (await fs.exists(link)) io.print(`${name}: ${link} already exists and is left alone; move it away yourself`);
-    else await fs.symlink(target, link);
+    else await fs.symlink(path, link);
   }
 }
 

@@ -7,6 +7,9 @@ import { preflight, type PreflightResult } from "./preflight.js";
 import type { LaptopFs, Paths, Probes, TargetProbes } from "./probes.js";
 import { describeClaim, releaseClaim, type HeldClaim } from "./release.js";
 import { runSession, type SessionDeps } from "./session.js";
+import { markerRef, MarkerPublisher } from "./marker.js";
+import { FACTORY_VERSION, type SyncCopies } from "./repo-sync.js";
+import type { StateRepo } from "./state-repo.js";
 
 export interface Settings {
   maxIssues?: number;
@@ -21,9 +24,12 @@ export interface Laptop {
   fs: LaptopFs;
   probes: Probes;
   paths: Paths;
+  copies?: SyncCopies; // the laptop's copies of the progress, skills and state repositories
+  stateRepo?: StateRepo; // the state repository, through its clone on this laptop
 }
 
 export interface CliTarget extends Laptop {
+  name: string; // owner/repo
   deps: SessionDeps;
   target: TargetProbes;
   settings: Settings; // the project's settings file
@@ -91,9 +97,9 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
       const target = first ? await needTarget(first) : null;
       if (first && !target) return 1;
       if (target && (await isBusy(target))) return 1;
-      const { fs, probes, paths } = target ?? (await world.openLaptop());
+      const { fs, probes, paths, copies } = target ?? (await world.openLaptop());
       if (command === "onboard") {
-        await onboard(fs, probes, paths, world, target?.target);
+        await onboard(fs, probes, paths, world, target?.target, copies ? () => copies.sync() : undefined);
         return 0;
       }
       const result = await preflight(fs, probes, paths, target?.target);
@@ -121,10 +127,22 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
 
       const limit = flag ?? settings.maxIssues ?? world.env.FACTORY_MAX_ISSUES;
       const started = deps.clock.now();
+      const founder = (await probes.ghLogin())!;
       await runSession(
-        { ...deps, print: world.print },
         {
-          founder: (await probes.ghLogin())!,
+          ...deps,
+          print: world.print,
+          copies: target.copies,
+          presence: target.stateRepo
+            ? {
+                publisher: new MarkerPublisher(target.stateRepo, markerRef(target.name, founder)),
+                target: target.name,
+                factoryVersion: FACTORY_VERSION,
+              }
+            : undefined,
+        },
+        {
+          founder,
           laptop: world.laptop,
           sessionId: world.newSessionId(),
           maxIssues: limit === undefined || limit === "" ? undefined : Number(limit),

@@ -18,6 +18,7 @@ function cli(script: RunResult[] = [], issues: Issue[] = [queued(3)]) {
   let stopAt: number | undefined;
   const stops: string[] = [];
   const target: CliTarget = {
+    name: "davidvibecodes/software-factory-v2",
     deps: h.deps,
     fs: w.fs,
     probes: w.probes,

@@ -106,12 +106,11 @@ export function realProbes(factoryRepo: string): Probes {
         return false;
       }
     },
+    // Local only: the copies are checked against GitHub by the sync, not on every run.
     factoryRepo: async () => {
-      const fetched = await exec("git", ["fetch", "--quiet"], { cwd: factoryRepo });
-      const behind = await output("git", ["rev-list", "--count", "HEAD..@{upstream}"], factoryRepo);
       const status = await output("git", ["status", "--porcelain"], factoryRepo);
       // Anything that cannot be confirmed counts against the session.
-      return { behind: fetched.code !== 0 || behind !== "0", dirty: status !== "" };
+      return { dirty: status !== "" };
     },
     plugins: async () => JSON.parse((await output("claude", ["plugin", "list", "--json"])) ?? "[]"),
     weeklyUse: async () => {

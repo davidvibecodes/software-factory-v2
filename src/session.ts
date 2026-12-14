@@ -13,6 +13,7 @@ import { newProgress } from "./progress.js";
 import { postReport, renderReport } from "./report.js";
 import { branchFor, runIssue, type IssueOutcome } from "./run-issue.js";
 import { readRunOutput } from "./run-output.js";
+import type { SyncCopies } from "./repo-sync.js";
 import type { IssueState, StateStore } from "./state.js";
 import type { WorkspacePort } from "./workspace.js";
 
@@ -34,6 +35,8 @@ export interface SessionDeps {
   saveReport?: (text: string) => Promise<void>;
   ciWaitMs?: number;
   presence?: PresenceDeps;
+  // Keeps the laptop's copies current. Called only between runs, so a copy never changes under a worker.
+  copies?: SyncCopies;
 }
 
 // This founder's presence marker. The publisher writes it; the target and version go in its record.
@@ -283,6 +286,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
       if (weeklyUse !== undefined && weeklyUse >= WEEKLY_STOP) return "the weekly usage window is at 85% or more";
       if (options.maxIssues !== undefined && claimed >= options.maxIssues) return "the issue limit was reached";
 
+      for (const line of (await deps.copies?.syncIfDue()) ?? []) print(line);
       await setMarkerState("idle");
       const issue = await nextIssue();
       if (!issue) {

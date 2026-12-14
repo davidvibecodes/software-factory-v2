@@ -18,7 +18,9 @@ async function run(change: (w: ReturnType<typeof ready>) => void = () => {}, ans
 describe("onboard", () => {
   it("links the skills, creates the project folder, clone and machine file", async () => {
     const { fs, target } = await run((w) => w.fs.files.set("/factory/.env.example", "# defaults\n"));
-    for (const name of SKILLS) expect(fs.links.get(`/home/f/.claude/skills/${name}`)).toBe(`/factory/skills/${name}`);
+    for (const name of SKILLS) {
+      expect(fs.links.get(`/home/f/.claude/skills/${name}`)).toBe(`${paths.skillsCopy}/skills/engineering/${name}`);
+    }
     expect(fs.dirs.has(`${paths.targetDir}/untracked`)).toBe(true);
     expect(fs.files.get("/home/f/.software-factory/.env")).toBe("# defaults\n");
     expect(target.cloned).toBe(true);
