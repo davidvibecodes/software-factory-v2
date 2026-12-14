@@ -1,6 +1,6 @@
-# Every merge needs an approval from another founder
+# Every merge needs an approval from a human
 
-The factory merges only after a second founder has approved the pull request. The approval is enforced by the target's branch protection: one approval from a collaborator who is not the pull request's author. GitHub does not let a pull request's author approve their own pull request, and the runner opens pull requests under the session owner's login, so the fixer cannot approve its own change.
+The factory merges only after a person has approved the pull request. The approval is enforced by the target's branch protection: one approval from a human account, not a bot or app. GitHub does not let a pull request's author approve their own pull request, and the runner opens pull requests under the session owner's login, so the fixer cannot approve its own change.
 
 The merge flow merges the default branch into the issue branch rather than rebasing, which is what Sandcastle's own update workflow does. It waits for every check on the pull request, confirms the default branch has not moved and squash merges the verified head. The approval is checked on each monitor cycle. An issue waiting for approval is in the `awaiting-review` state, which releases its claim and merge lock and keeps its branch and draft pull request. Once approved, a merge-only pass runs the merge flow again. Waiting does not count as a pass.
 

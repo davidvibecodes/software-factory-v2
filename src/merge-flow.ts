@@ -4,7 +4,7 @@ import type { Clock } from "./clock.js";
 import { factoryComment } from "./factory-comment.js";
 import type { CheckStatus, GitHubPort } from "./github.js";
 import { acquireMergeLock, type MergeLock } from "./merge-lock.js";
-import { claimRef, readyForHuman } from "./outcomes.js";
+import { awaitingReview, claimRef, readyForHuman } from "./outcomes.js";
 import { newProgress, type Progress } from "./progress.js";
 import type { WorkspacePort } from "./workspace.js";
 
@@ -31,16 +31,18 @@ export interface MergeTarget {
   save?: () => Promise<void>;
 }
 
-// "interrupted" and "default-branch-red" leave the claim in place for the caller to release.
+// "awaiting-review" has already released the claim. "interrupted" and "default-branch-red" leave it for the caller.
 export type MergeOutcome =
   | { kind: "merged"; dropped: string[] }
   | { kind: "ready-for-human"; reason: string; dropped: string[] }
   | { kind: "interrupted"; cause: InterruptCause; dropped: string[] }
   | { kind: "resume-failed"; dropped: string[] }
-  | { kind: "default-branch-red"; dropped: string[] };
+  | { kind: "default-branch-red"; dropped: string[] }
+  | { kind: "awaiting-review"; dropped: string[] };
 
 type Step =
   | { next: "merged" | "default-branch-red" | "new-pass" | "resume-failed" }
+  | { next: "awaiting-review" }
   | { next: "interrupted"; cause: InterruptCause }
   | { next: "human"; reason: string }
   | { next: "fix"; what: "check" | "CI" };
@@ -112,6 +114,8 @@ export async function mergeFlow(deps: MergeDeps, target: MergeTarget): Promise<M
 
     if ((await gh.defaultBranchSha()) !== merge.baseSha) return { next: "new-pass" };
     if (!(await lock.renew())) return { next: "new-pass" };
+    // Waiting for approval holds no lock and is not a pass: the pull request stays a draft until it is approved.
+    if (!(await gh.approved(prNumber))) return { next: "awaiting-review" };
     await gh.markReady(prNumber);
     switch (await gh.squashMerge(prNumber, head)) {
       case "merged":
@@ -121,7 +125,7 @@ export async function mergeFlow(deps: MergeDeps, target: MergeTarget): Promise<M
       case "head-moved":
         return human("someone else changed the issue branch");
       case "approval-required":
-        return human("the target requires a human approval; the pull request is left open");
+        return { next: "awaiting-review" };
     }
   };
 
@@ -139,7 +143,7 @@ export async function mergeFlow(deps: MergeDeps, target: MergeTarget): Promise<M
   };
 
   const cleanUp = async (): Promise<void> => {
-    await gh.setLabels(issueNumber, [], ["agent:implement", "agent:review"]);
+    await gh.setLabels(issueNumber, [], ["agent:implement", "agent:review", "awaiting-review"]);
     await gh.deleteBranch(branch);
     await ws.remove();
     await gh.deleteRef(claimRef(issueNumber));
@@ -147,6 +151,10 @@ export async function mergeFlow(deps: MergeDeps, target: MergeTarget): Promise<M
 
   const end = await finish();
   const paths = [...dropped];
+  if (end.next === "awaiting-review") {
+    await awaitingReview(gh, issueNumber);
+    return { kind: "awaiting-review", dropped: paths };
+  }
   if (end.next === "human") {
     await readyForHuman(gh, issueNumber, end.reason);
     return { kind: "ready-for-human", reason: end.reason, dropped: paths };

@@ -7,6 +7,8 @@ export interface WorkspacePort {
   readonly path: string;
   // A fresh working copy of the default branch with the setup command run in it.
   create(branch: string): Promise<CheckResult>;
+  // The issue branch as last pushed, in a fresh working copy, with the setup command run in it.
+  attach(branch: string): Promise<CheckResult>;
   exists(): Promise<boolean>;
   // The filtered issue text, in the file the agent is told to read.
   writeIssueText(text: string): Promise<void>;

@@ -67,7 +67,7 @@ export class FakeTarget implements TargetProbes {
   permission = "write";
   issuesEnabled = true;
   squashAllowed = true;
-  requiresApproval = false;
+  requiresApproval = true;
   labels: string[] = [];
   files: Record<string, string> = {};
   ignored = true;

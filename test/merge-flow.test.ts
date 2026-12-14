@@ -124,13 +124,26 @@ describe("passes", () => {
 });
 
 describe("stops without merging", () => {
-  it("leaves the pull request open when a human approval is required", async () => {
+  it("parks the pull request for approval without the merge lock, and merges nothing", async () => {
+    const { gh, ws, run } = setup();
+    gh.autoApprove = false;
+    expect((await run()).kind).toBe("awaiting-review");
+    const issue = await gh.getIssue(3);
+    expect(issue.labels).toEqual(["awaiting-review"]);
+    expect(issue.assignees).toEqual(["david"]);
+    expect(gh.refs.size).toBe(0); // claim and merge lock both released
+    expect(gh.readyPrs).toEqual([]);
+    expect(gh.merged).toEqual([]);
+    expect(gh.deletedBranches).toEqual([]);
+    expect(ws.removed).toBe(false);
+  });
+
+  it("treats a squash refused for approval as a wait as well", async () => {
     const { gh, run } = setup();
     gh.mergeScript = ["approval-required"];
-    const outcome = await run();
-    expect(outcome.kind === "ready-for-human" && outcome.reason).toMatch(/approval/);
-    expect(gh.deletedBranches).toEqual([]);
-    await expectHandedToHuman(gh);
+    expect((await run()).kind).toBe("awaiting-review");
+    expect((await gh.getIssue(3)).labels).toEqual(["awaiting-review"]);
+    expect(gh.refs.size).toBe(0);
   });
 
   it.each(["push", "squash"])("hands over when someone else changed the branch (%s)", async (at) => {

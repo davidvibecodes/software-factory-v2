@@ -52,6 +52,7 @@ describe("preflight", () => {
     ["no write access", (w) => (w.target.permission = "triage"), /write access/],
     ["issues off", (w) => (w.target.issuesEnabled = false), /[Ii]ssues/],
     ["no squash", (w) => (w.target.squashAllowed = false), /[Ss]quash/],
+    ["no approval rule", (w) => (w.target.requiresApproval = false), /approval rule/],
     ["a missing label", (w) => (w.target.labels = w.target.labels.filter((l) => l !== "agent:blocked")), /agent:blocked/],
     ["a missing agent doc", (w) => delete w.target.files["docs/agents/domain.md"], /domain\.md/],
     ["no Agent skills section", (w) => (w.target.files["CLAUDE.md"] = "hi"), /Agent skills/],
@@ -88,14 +89,13 @@ describe("preflight", () => {
     expect(result.warnings.join("\n")).toMatch(/the tag stable does not exist/);
   });
 
-  it("warns, without stopping, on approval rules, model variables and an effort cap", async () => {
+  it("warns, without stopping, on model variables and an effort cap", async () => {
     const { result } = await check((w) => {
-      w.target.requiresApproval = true;
       w.probes.env.ANTHROPIC_MODEL = "x";
       w.fs.files.set("/home/f/.claude/settings.json", '{"maxEffortLevel":"low"}');
     });
     expect(result.failures).toEqual([]);
-    expect(result.warnings.join("\n")).toMatch(/approval[\s\S]*|ANTHROPIC_MODEL/);
-    expect(result.warnings).toHaveLength(3);
+    expect(result.warnings.join("\n")).toMatch(/ANTHROPIC_MODEL/);
+    expect(result.warnings).toHaveLength(2);
   });
 });

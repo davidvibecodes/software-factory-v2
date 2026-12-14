@@ -22,6 +22,9 @@ export class FakeGitHub implements GitHubPort {
   baseScript: string[] = []; // successive answers for the default branch head
   private base = "base-1";
   readonly closedPrs: number[] = [];
+  // Every pull request counts as approved unless a test turns this off.
+  autoApprove = true;
+  readonly approvedPrs = new Set<number>();
   readonly titles = new Map<number, string>();
   writerPrs: { issue: number; branch: string }[] = [];
   private readonly claimCommits = new Map<string, ClaimInfo>();
@@ -143,6 +146,15 @@ export class FakeGitHub implements GitHubPort {
     const info = this.claimCommits.get(sha);
     if (!info) throw new Error(`claim commit ${sha} cannot be read`);
     return { ...info };
+  }
+
+  // Test helper: a person approves a pull request.
+  approve(pr: number): void {
+    this.approvedPrs.add(pr);
+  }
+
+  async approved(pr: number): Promise<boolean> {
+    return this.autoApprove || this.approvedPrs.has(pr);
   }
 
   async closePr(pr: number): Promise<void> {

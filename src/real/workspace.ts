@@ -88,6 +88,16 @@ export function realWorkspace(dirs: TargetDirs, tag: string, issueNumber: number
       copyUntracked(dirs, path, commands.untracked);
       return shell(commands.setup, path, tag, log("setup.log"));
     },
+    attach: async (branch) => {
+      await remove();
+      const from = await fetchDefault(dirs.clone);
+      await git(dirs.clone, "fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+      await git(dirs.clone, "worktree", "prune");
+      await git(dirs.clone, "worktree", "add", "--no-track", "-B", branch, path, `origin/${branch}`);
+      const commands = await commandsFromDefault(dirs.clone, from);
+      copyUntracked(dirs, path, commands.untracked);
+      return shell(commands.setup, path, tag, log("setup.log"));
+    },
     exists: async () => existsSync(path),
     writeIssueText: async (text) => {
       const file = issueTextPath(dirs, issueNumber);

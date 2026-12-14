@@ -149,6 +149,22 @@ export async function runIssue(
   return { ...stop, dropped: paths() };
 }
 
+// The merge-only pass for a pull request that a person has approved: the issue branch in a fresh working copy, then the merge flow.
+export async function mergeApproved(
+  deps: MergeDeps,
+  { issueNumber, branch, save = async () => {} }: { issueNumber: number; branch: string; save?: () => Promise<void> },
+): Promise<IssueOutcome> {
+  const { gh, ws } = deps;
+  if ((await ws.attach(branch)) === "red") return { kind: "default-branch-red", dropped: [] };
+  const prNumber = await gh.findPr(branch);
+  if (prNumber === null) {
+    const reason = "its pull request was closed before it merged";
+    await readyForHuman(gh, issueNumber, reason);
+    return { kind: "ready-for-human", reason, dropped: [] };
+  }
+  return mergeFlow(deps, { issueNumber, prNumber, branch, workingCopy: ws.path, progress: newProgress(), save });
+}
+
 export async function ensureDraftPr(gh: GitHubPort, branch: string, issueNumber: number): Promise<number> {
   return (
     (await gh.findPr(branch)) ??

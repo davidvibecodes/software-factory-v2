@@ -24,7 +24,7 @@ export async function requeue(gh: GitHubPort, issueNumber: number, founder: stri
   if ((await gh.readRef(claimRef(issueNumber))) !== sha) return;
   const issue = await gh.getIssue(issueNumber);
   if (issue.state === "open") {
-    await gh.setLabels(issueNumber, ["ready-for-agent"], ["agent:implement", "agent:review"]);
+    await gh.setLabels(issueNumber, ["ready-for-agent"], ["agent:implement", "agent:review", "awaiting-review"]);
     if (issue.assignees.includes(founder)) await gh.unassign(issueNumber, founder);
   }
   await gh.deleteRefIfMatches(claimRef(issueNumber), sha);

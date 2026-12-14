@@ -194,6 +194,11 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
         .map((i) => i.number)
         .sort((a, b) => a - b);
       world.print(`Queue: ${list(queue)}`);
+      const waiting = (await gh.listIssues())
+        .filter((i) => i.state === "open" && i.labels.includes("awaiting-review"))
+        .map((i) => i.number)
+        .sort((a, b) => a - b);
+      world.print(`Awaiting review: ${list(waiting)}`);
       world.print("Claims:");
       const claims = (await gh.listRefs("refs/factory/claims/")).map((r) => Number(r.split("/").at(-1)));
       for (const n of claims.sort((a, b) => a - b)) {

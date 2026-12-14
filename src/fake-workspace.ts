@@ -29,6 +29,13 @@ export class FakeWorkspace implements WorkspacePort {
     return this.setupResult;
   }
 
+  // The issue branch is there already, so this is not counted as a new working copy.
+  async attach(_branch: string) {
+    this.created = true;
+    this.removed = false;
+    return this.setupResult;
+  }
+
   async exists() {
     return this.created && !this.removed;
   }

@@ -244,6 +244,70 @@ describe("founder stop", () => {
   });
 });
 
+describe("approval", () => {
+  // The first session builds the issue and parks it: nothing is approved yet.
+  async function parked() {
+    const h = laptop([DID, REVIEW]);
+    h.gh.autoApprove = false;
+    await h.start();
+    return h;
+  }
+
+  it("parks an issue awaiting review, keeps its draft and assignee, and does not requeue it", async () => {
+    const h = await parked();
+    const issue = await h.gh.getIssue(3);
+    expect(issue.labels).toEqual(["awaiting-review"]);
+    expect(issue.assignees).toEqual(["david"]);
+    expect(h.gh.refs.size).toBe(0);
+    expect(h.gh.pullRequests).toHaveLength(1);
+    expect(h.state.value.issues[3]).toBeUndefined();
+    expect(h.ws.removed).toBe(true);
+  });
+
+  it("merges the approved pull request in a later session, from a fresh working copy", async () => {
+    const h = await parked();
+    h.gh.approve(100);
+    const report = await h.start({ maxIssues: 1 });
+    expect(report.issues.map((i) => [i.number, i.outcome])).toEqual([[3, "merged"]]);
+    expect(h.gh.merged.map((m) => m.pr)).toEqual([100]);
+    expect(h.gh.deletedBranches).toEqual(["factory/david/issue-3"]);
+    expect((await h.gh.getIssue(3)).labels).toEqual([]);
+    expect(h.gh.refs.size).toBe(0);
+  });
+
+  it("a monitor keeps checking, and merges nothing, until approval comes", async () => {
+    const h = await parked();
+    const until = h.clock.now() + 30 * 60_000;
+    const report = await h.start({ watch: true, cycleMs: 10 * 60_000, stopRequested: async () => h.clock.now() >= until });
+    expect(report.stopped).toBe("stopped by the founder");
+    expect(h.gh.merged).toEqual([]);
+    expect((await h.gh.getIssue(3)).labels).toEqual(["awaiting-review"]);
+  });
+
+  it("sends an interrupted merge-only pass back to waiting, without requeuing or counting it", async () => {
+    const h = laptop([DID, REVIEW, CUT]);
+    h.gh.autoApprove = false;
+    await h.start();
+    h.gh.approve(100);
+    h.ws.conflicts = [true];
+    const report = await h.start();
+    expect(report.issues[0].outcome).toBe("interrupted");
+    const issue = await h.gh.getIssue(3);
+    expect(issue.labels).toEqual(["awaiting-review"]);
+    expect(issue.assignees).toEqual(["david"]);
+    expect(h.gh.refs.size).toBe(0);
+    expect(h.state.value.issues[3]?.interruptions ?? 0).toBe(0);
+  });
+
+  it("hands an approved issue to a human when its pull request was closed", async () => {
+    const h = await parked();
+    await h.gh.closePr(100);
+    const report = await h.start();
+    expect(report.issues.map((i) => i.outcome)).toEqual(["ready-for-human"]);
+    expect((await h.gh.getIssue(3)).labels).toEqual(["ready-for-human", "agent:blocked"]);
+  });
+});
+
 describe("review findings", () => {
   it("keeps the agent session ID even when the run never returns", async () => {
     const h = laptop([]);

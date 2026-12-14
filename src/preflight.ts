@@ -101,8 +101,9 @@ export async function preflight(
     }
     if (!info.issuesEnabled) fail("issues are off", "turn Issues on in the target's settings");
     if (!info.squashAllowed) fail("squash merging is not allowed", "allow squash merging in the target's settings");
-    if (info.requiresApproval) {
-      warnings.push("the target requires human approval, so pull requests will wait for a person (approval rule)");
+    // Every merge needs an approval from someone other than the author, so the target must enforce one.
+    if (!info.requiresApproval) {
+      fail("the target has no approval rule", "add a branch protection rule on the default branch that requires one approving review");
     }
     await t.ensureClone();
     const read = (path: string) => t.readDefaultBranch(path);

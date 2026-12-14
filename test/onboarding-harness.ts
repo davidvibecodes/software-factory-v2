@@ -17,7 +17,7 @@ export const COMMANDS = "## Setup\n\n```bash\nnpm ci\n```\n\n## Check\n\n```bash
 export const TRIAGE = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"]
   .map((l) => `| \`${l}\` | \`${l}\` | x |`)
   .join("\n");
-export const LABELS = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix", "agent:implement", "agent:review", "agent:blocked"];
+export const LABELS = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix", "agent:implement", "agent:review", "agent:blocked", "awaiting-review"];
 
 // What a successful sync leaves behind: both copies synced, and write access to all four repositories.
 export function syncedRecord(now: number): SyncRecord {

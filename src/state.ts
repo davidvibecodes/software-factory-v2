@@ -9,6 +9,7 @@ export interface IssueState {
   textHash: string;
   interruptions: number; // counted ones only
   pendingCause?: string; // an interruption already counted whose release has not reached GitHub
+  approved?: boolean; // claimed as the merge-only pass of an approved pull request: a release sends it back to waiting
   progress?: Progress;
 }
 

@@ -59,7 +59,7 @@ describe("onboard", () => {
 
   it("creates only the missing labels, once the agent docs exist", async () => {
     const { target } = await run((w) => (w.target.labels = ["ready-for-agent", "bug"]));
-    expect(target.created).toHaveLength(7);
+    expect(target.created).toHaveLength(8); // four triage labels missing (ready-for-agent exists), plus the four agent labels
     expect(target.created).not.toContain("ready-for-agent");
   });
 

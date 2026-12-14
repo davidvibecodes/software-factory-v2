@@ -1,7 +1,7 @@
 import type { InterruptCause } from "./agent-run.js";
 import type { GitHubPort } from "./github.js";
 import { releaseMergeLockOf } from "./merge-lock.js";
-import { claimRef, readyForHuman } from "./outcomes.js";
+import { awaitingReview, claimRef, readyForHuman } from "./outcomes.js";
 import { requeue } from "./release.js";
 import { branchFor, ensureDraftPr } from "./run-issue.js";
 import type { StateStore } from "./state.js";
@@ -27,6 +27,16 @@ export async function interrupt(deps: InterruptDeps, issueNumber: number, cause:
   const local = await state.read();
   const record = local.issues[issueNumber];
   if (!record?.claimSha) return;
+  // A merge-only pass goes back to waiting for approval: it is not requeued, and no interruption counts.
+  if (record.approved) {
+    if (record.sessionId) await releaseMergeLockOf(gh, record.sessionId);
+    if ((await gh.readRef(claimRef(issueNumber))) === record.claimSha) await awaitingReview(gh, issueNumber);
+    delete record.claimSha;
+    delete record.approved;
+    delete record.pendingCause;
+    await state.write(local);
+    return;
+  }
   if (!record.pendingCause) {
     record.pendingCause = cause;
     if (COUNTED.has(cause)) record.interruptions++;

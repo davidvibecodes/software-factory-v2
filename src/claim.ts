@@ -86,6 +86,13 @@ export async function selectNextIssue(gh: GitHubPort, opts: SelectOptions): Prom
 
 export type ClaimResult = "claimed" | "lost" | "backed-off";
 
+// The merge-only pass of an approved pull request: the claim alone, and the assignee stays as it is.
+export async function claimApproved(gh: GitHubPort, issueNumber: number, sha: string): Promise<ClaimResult> {
+  if (!(await gh.createRefIfAbsent(claimRef(issueNumber), sha))) return "lost";
+  await gh.setLabels(issueNumber, ["agent:implement"], ["awaiting-review"]);
+  return "claimed";
+}
+
 // Claim protocol: create the ref if absent (the winner), show the claim, re-read, back off if a person changed it.
 export async function claimIssue(gh: GitHubPort, issue: Issue, founder: string, sha: string): Promise<ClaimResult> {
   const ref = claimRef(issue.number);

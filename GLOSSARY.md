@@ -141,7 +141,7 @@ The steps from an open draft pull request to a squash merge: merge in the defaul
 _Avoid_: merge step, integration
 
 **Approval**:
-One approval from a collaborator who is not the pull request's author. Every merge needs one, and branch protection enforces it.
+One approval from a human: a person's account, not a bot or app. Every merge needs one, and branch protection enforces it.
 _Avoid_: sign-off, review (approval is the gate; review is the review run)
 
 **Awaiting review**:

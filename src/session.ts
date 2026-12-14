@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AgentProvider, RunKind } from "./agent.js";
-import { blockingState, claimIssue, selectNextIssue } from "./claim.js";
+import { blockingState, claimApproved, claimIssue, selectNextIssue } from "./claim.js";
 import type { Clock } from "./clock.js";
 import { FACTORY_MARKER } from "./factory-comment.js";
 import type { GitHubPort, Issue } from "./github.js";
@@ -8,10 +8,10 @@ import { guardIsLive } from "./guard.js";
 import type { Host } from "./host.js";
 import { interrupt, type ReleaseCause } from "./interrupt.js";
 import { MARKER_CYCLE_MS, type Marker, type MarkerState } from "./marker.js";
-import { needsInfo } from "./outcomes.js";
+import { needsInfo, readyForHuman } from "./outcomes.js";
 import { newProgress } from "./progress.js";
 import { postReport, renderReport } from "./report.js";
-import { branchFor, runIssue, type IssueOutcome } from "./run-issue.js";
+import { branchFor, mergeApproved, runIssue, type IssueOutcome } from "./run-issue.js";
 import { readRunOutput } from "./run-output.js";
 import type { SyncCopies } from "./repo-sync.js";
 import type { IssueState, StateStore } from "./state.js";
@@ -80,6 +80,9 @@ const CAUSE_TEXT: Record<ReleaseCause, string> = {
   "dead-session": "interrupted by a dead session",
   "default-branch-red": "the default branch is red",
 };
+
+// What the next claim is for: a new issue to build, or an approved pull request to merge.
+type Job = { kind: "build"; issue: Issue } | { kind: "merge"; issue: Issue; branch: string };
 
 export async function runSession(deps: SessionDeps, options: SessionOptions): Promise<SessionReport> {
   const { gh, state, host } = deps;
@@ -227,6 +230,33 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     }
   };
 
+  // An issue whose pull request a person has approved since it started waiting. Its merge-only pass comes first.
+  const nextApproved = async (): Promise<{ issue: Issue; branch: string } | undefined> => {
+    for (const issue of await gh.listIssues()) {
+      if (issue.state !== "open" || !issue.labels.includes("awaiting-review") || seen.has(issue.number)) continue;
+      // The assignee's branch holds the work, and the assignee stays on the issue while the pull request waits.
+      const founder = issue.assignees[0];
+      if (!founder) continue;
+      const branch = branchFor(founder, issue.number);
+      const pr = await gh.findPr(branch);
+      if (pr === null) {
+        const reason = "its pull request was closed before it merged";
+        await readyForHuman(gh, issue.number, reason);
+        record({ number: issue.number, outcome: "ready-for-human", reason, dropped: [] });
+        continue;
+      }
+      if (await gh.approved(pr)) return { issue, branch };
+    }
+    return undefined;
+  };
+
+  const nextJob = async (): Promise<Job | undefined> => {
+    const approved = await nextApproved();
+    if (approved) return { kind: "merge", ...approved };
+    const issue = await nextIssue();
+    return issue ? { kind: "build", issue } : undefined;
+  };
+
   const restartClean = async (n: number): Promise<void> => {
     const pr = await gh.findPr(branchFor(options.founder, n));
     if (pr !== null) await gh.closePr(pr);
@@ -288,14 +318,15 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
 
       for (const line of (await deps.copies?.syncIfDue()) ?? []) print(line);
       await setMarkerState("idle");
-      const issue = await nextIssue();
-      if (!issue) {
+      const job = await nextJob();
+      if (!job) {
         if (!options.watch) return "the queue is drained";
-        // A monitor stays up with an empty queue and checks again on the next cycle.
+        // A monitor stays up with an empty queue, and checks again on the next cycle, whatever is waiting for approval.
         await waitToCheck(options.cycleMs ?? MARKER_CYCLE_MS);
         seen.clear();
         continue;
       }
+      const issue = job.issue;
       const n = issue.number;
       seen.add(n);
       const sha = await gh.createClaimCommit({
@@ -311,25 +342,47 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
         r.claimSha = sha;
         r.founder = options.founder;
         r.sessionId = options.sessionId;
+        r.approved = job.kind === "merge";
       });
-      if ((await claimIssue(gh, issue, options.founder, sha)) !== "claimed") {
-        await update(n, (r) => delete r.claimSha);
+      const claim =
+        job.kind === "build" ? await claimIssue(gh, issue, options.founder, sha) : await claimApproved(gh, n, sha);
+      if (claim !== "claimed") {
+        await update(n, (r) => {
+          delete r.claimSha;
+          delete r.approved;
+        });
         continue;
       }
       claimed++;
-      print(`#${n}: claimed`);
+      print(`#${n}: ${job.kind === "merge" ? "approved, merging" : "claimed"}`);
       await setMarkerState("claimed");
 
       try {
-        const stale =
-          before?.progress && (before.textHash !== hash || (before.progress.started && !(await deps.workspaceFor(n).exists())));
-        if (stale) await restartClean(n);
-        await update(n, (r) => {
-          r.textHash = hash;
-          r.progress ??= newProgress();
-        });
+        if (job.kind === "build") {
+          const stale =
+            before?.progress && (before.textHash !== hash || (before.progress.started && !(await deps.workspaceFor(n).exists())));
+          if (stale) await restartClean(n);
+          await update(n, (r) => {
+            r.textHash = hash;
+            r.progress ??= newProgress();
+          });
+        }
 
-        const outcome = await work(n);
+        const outcome =
+          job.kind === "build"
+            ? await work(n)
+            : await mergeApproved(
+                {
+                  gh,
+                  ws: deps.workspaceFor(n),
+                  agent,
+                  clock: deps.clock,
+                  sessionId: options.sessionId,
+                  redact: deps.redact,
+                  ciWaitMs: deps.ciWaitMs,
+                },
+                { issueNumber: n, branch: job.branch },
+              );
         const reason = "reason" in outcome ? outcome.reason : undefined;
         record({ number: n, outcome: outcome.kind, reason, dropped: outcome.dropped });
         if (outcome.kind === "interrupted" || outcome.kind === "default-branch-red") {
@@ -338,6 +391,8 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
           return CAUSE_TEXT[cause];
         }
         if (outcome.kind === "resume-failed") throw new Error("a clean restart failed to start");
+        // Waiting for approval starts from a fresh working copy later; the claim is already given up.
+        if (outcome.kind === "awaiting-review") await deps.workspaceFor(n).remove();
         await forget(n);
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
