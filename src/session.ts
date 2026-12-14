@@ -12,7 +12,7 @@ import { interrupt, type ReleaseCause } from "./interrupt.js";
 import { MARKER_CYCLE_MS, type Marker, type MarkerState } from "./marker.js";
 import { needsInfo, readyForHuman } from "./outcomes.js";
 import { newProgress } from "./progress.js";
-import { postReport, renderReport } from "./report.js";
+import { postReport, renderPosted, renderReport } from "./report.js";
 import { branchFor, mergeApproved, runIssue, type IssueOutcome } from "./run-issue.js";
 import { readRunOutput } from "./run-output.js";
 import type { SyncCopies } from "./repo-sync.js";
@@ -358,7 +358,10 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     print(report.text);
     await deps.saveReport?.(report.text);
     // Only a session that claimed or resumed an issue posts.
-    if (claimed) await postReport(gh, report.text).catch((error) => print(`the report was not posted: ${error}`));
+    // What GitHub receives is the outcome only, redacted; the saved report keeps the rest.
+    if (claimed) {
+      await postReport(gh, deps.redact(renderPosted(report))).catch((error) => print(`the report was not posted: ${error}`));
+    }
   };
 
   const loop = async (): Promise<string> => {
