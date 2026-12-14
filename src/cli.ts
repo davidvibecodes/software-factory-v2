@@ -14,7 +14,7 @@ export interface Settings {
   runMinutes?: number;
   ciWaitMinutes?: number;
   logDays?: number;
-  watchMinutes?: number;
+  watchMinutes?: number; // the monitor cycle, ten minutes by default
 }
 
 export interface Laptop {
@@ -48,6 +48,7 @@ const USAGE = `Usage:
   factory onboard [repo-path]
   factory preflight [repo-path]
   factory run <repo-path> [--max-issues N] [--watch]
+  factory monitor <repo-path> [--max-issues N]
   factory stop [repo-path]
   factory release <issue> [repo-path] [--yes]
   factory status [repo-path]`;
@@ -100,7 +101,9 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
       return result.failures.length ? 1 : 0;
     }
 
-    case "run": {
+    // `monitor` is `run --watch`: it stays up with an empty queue and checks again on every cycle.
+    case "run":
+    case "monitor": {
       if (!first) return usage();
       const flag = values["max-issues"];
       if (flag !== undefined && !/^\d+$/.test(flag)) return usage();
@@ -127,7 +130,8 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
           maxIssues: limit === undefined || limit === "" ? undefined : Number(limit),
           weeklyUse: checked.weeklyUse,
           stopRequested: () => target.stopRequestedSince(started),
-          watchMs: values.watch ? (settings.watchMinutes ?? 5) * 60_000 : undefined,
+          watch: command === "monitor" || values.watch === true,
+          cycleMs: (settings.watchMinutes ?? 10) * 60_000,
         },
       );
       return 0;

@@ -7,6 +7,7 @@ import type { GitHubPort, Issue } from "./github.js";
 import { guardIsLive } from "./guard.js";
 import type { Host } from "./host.js";
 import { interrupt, type ReleaseCause } from "./interrupt.js";
+import { MARKER_CYCLE_MS, type Marker, type MarkerState } from "./marker.js";
 import { needsInfo } from "./outcomes.js";
 import { newProgress } from "./progress.js";
 import { postReport, renderReport } from "./report.js";
@@ -32,6 +33,14 @@ export interface SessionDeps {
   print?: (line: string) => void; // one line per step
   saveReport?: (text: string) => Promise<void>;
   ciWaitMs?: number;
+  presence?: PresenceDeps;
+}
+
+// This founder's presence marker. The publisher writes it; the target and version go in its record.
+export interface PresenceDeps {
+  publisher: { heartbeat(marker: Marker): Promise<boolean>; release(): Promise<void> };
+  target: string;
+  factoryVersion: string;
 }
 
 export interface SessionOptions {
@@ -41,7 +50,9 @@ export interface SessionOptions {
   maxIssues?: number;
   weeklyUse?: number; // 0 to 1, when already known before the first run
   stopRequested?: () => Promise<boolean>; // asked between issues
-  watchMs?: number; // set to keep checking the queue while any issue is claimed
+  // Monitor mode: stay up when the queue is empty, and check again on every cycle instead of ending.
+  watch?: boolean;
+  cycleMs?: number; // the check interval in monitor mode, the monitor cycle by default
 }
 
 export interface SessionReport {
@@ -85,13 +96,42 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     text: "",
   };
   const record = (entry: SessionReport["issues"][number]): void => {
-    // A watching session meets the same skipped issue again on every check.
+    // A monitor meets the same skipped issue again on every cycle.
     if (report.issues.some((i) => i.number === entry.number && i.outcome === entry.outcome && i.reason === entry.reason)) {
       return;
     }
     report.issues.push(entry);
     print(`#${entry.number}: ${entry.outcome}${entry.reason ? ` (${entry.reason})` : ""}`);
   };
+
+  // The marker is written at start, at each change of state and on every cycle, and removed on a clean exit.
+  // A marker that cannot be written never ends the session: the monitor carries on and says so.
+  let markerState: MarkerState = "idle";
+  const sessionStart = deps.clock.now();
+  const heartbeat = async (): Promise<void> => {
+    if (!deps.presence) return;
+    try {
+      const { publisher, target, factoryVersion } = deps.presence;
+      const ok = await publisher.heartbeat({
+        founder: options.founder,
+        target,
+        state: markerState,
+        heartbeat: deps.clock.now(),
+        sessionStart,
+        weeklyUsage: weeklyUse === undefined ? null : Math.round(weeklyUse * 100),
+        threshold: WEEKLY_STOP * 100,
+        factoryVersion,
+      });
+      if (!ok) print("the presence marker was moved by another write and is not being updated");
+    } catch (error) {
+      print(`the presence marker was not updated: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const setMarkerState = async (state: MarkerState): Promise<void> => {
+    markerState = state;
+    await heartbeat();
+  };
+  const stopHeartbeats = deps.clock.every(MARKER_CYCLE_MS, heartbeat);
 
   // Every run is cleaned up after, logged, and watched for the usage figures a Claude call reports.
   const agent: AgentProvider = {
@@ -215,25 +255,6 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     return attempt();
   };
 
-  const anyClaimed = async (): Promise<boolean> =>
-    (await gh.listIssues()).some(
-      (i) => i.state === "open" && (i.labels.includes("agent:implement") || i.labels.includes("agent:review")),
-    );
-
-  // The ready issues a watching session leaves behind, which a person has to move.
-  const listLeftBehind = async (): Promise<void> => {
-    for (const issue of await gh.listIssues()) {
-      if (issue.state !== "open" || !issue.labels.includes("ready-for-agent")) continue;
-      if (report.issues.some((i) => i.number === issue.number)) continue;
-      const reason = issue.assignees.length
-        ? "it has an assignee"
-        : issue.openSubIssues
-          ? "it has open sub-issues"
-          : "it is blocked by an open issue";
-      record({ number: issue.number, outcome: "skipped", reason, dropped: [] });
-    }
-  };
-
   // Waits for the next check of the queue, noticing a stop request meanwhile.
   const waitToCheck = async (ms: number): Promise<void> => {
     const until = deps.clock.now() + ms;
@@ -262,14 +283,12 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
       if (weeklyUse !== undefined && weeklyUse >= WEEKLY_STOP) return "the weekly usage window is at 85% or more";
       if (options.maxIssues !== undefined && claimed >= options.maxIssues) return "the issue limit was reached";
 
+      await setMarkerState("idle");
       const issue = await nextIssue();
       if (!issue) {
-        if (options.watchMs === undefined) return "the queue is drained";
-        if (!(await anyClaimed())) {
-          await listLeftBehind();
-          return "the queue is drained";
-        }
-        await waitToCheck(options.watchMs);
+        if (!options.watch) return "the queue is drained";
+        // A monitor stays up with an empty queue and checks again on the next cycle.
+        await waitToCheck(options.cycleMs ?? MARKER_CYCLE_MS);
         seen.clear();
         continue;
       }
@@ -295,6 +314,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
       }
       claimed++;
       print(`#${n}: claimed`);
+      await setMarkerState("claimed");
 
       try {
         const stale =
@@ -333,6 +353,8 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     await publish();
     return report;
   } finally {
+    stopHeartbeats();
+    await deps.presence?.publisher.release().catch(() => {});
     const local = await state.read();
     delete local.guard;
     await state.write(local);
