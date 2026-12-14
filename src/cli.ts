@@ -53,10 +53,10 @@ export interface CliWorld {
 const USAGE = `Usage:
   factory onboard [repo-path]
   factory preflight [repo-path]
-  factory run <repo-path> [--max-issues N] [--watch]
-  factory monitor <repo-path> [--max-issues N]
+  factory run <repo-path> [--max-issues N] [--watch] [--weekly-limit PCT]
+  factory monitor <repo-path> [--max-issues N] [--weekly-limit PCT]
   factory stop [repo-path]
-  factory release <issue> [repo-path] [--yes]
+  factory release <issue> [repo-path] [--yes] [--handover]
   factory status [repo-path]`;
 
 export async function runCli(argv: string[], world: CliWorld): Promise<number> {
@@ -65,7 +65,13 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { "max-issues": { type: "string" }, watch: { type: "boolean" }, yes: { type: "boolean" } },
+      options: {
+        "max-issues": { type: "string" },
+        "weekly-limit": { type: "string" },
+        watch: { type: "boolean" },
+        yes: { type: "boolean" },
+        handover: { type: "boolean" },
+      },
     });
   } catch (error) {
     world.print(`${(error as Error).message}\n${USAGE}`);
@@ -113,6 +119,12 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
       if (!first) return usage();
       const flag = values["max-issues"];
       if (flag !== undefined && !/^\d+$/.test(flag)) return usage();
+      // The flag, then the machine's file, then 85%: the share of the weekly window at which claiming stops.
+      const percent = values["weekly-limit"] ?? world.env.FACTORY_WEEKLY_LIMIT ?? "85";
+      if (!/^\d+$/.test(percent) || Number(percent) < 1 || Number(percent) > 100) return usage();
+      if (Number(percent) < 50 || Number(percent) > 95) {
+        world.print(`warning: a weekly limit of ${percent}% is outside the usual 50% to 95%`);
+      }
       // Before anything can create a sandbox.
       world.onSignals(first);
       const target = await needTarget(first);
@@ -147,6 +159,7 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
           sessionId: world.newSessionId(),
           maxIssues: limit === undefined || limit === "" ? undefined : Number(limit),
           weeklyUse: checked.weeklyUse,
+          weeklyLimit: Number(percent) / 100,
           stopRequested: () => target.stopRequestedSince(started),
           watch: command === "monitor" || values.watch === true,
           cycleMs: (settings.watchMinutes ?? 10) * 60_000,
@@ -168,20 +181,24 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
       const issueNumber = Number(first.replace("#", ""));
       const target = await needTarget(second);
       if (!target) return 1;
-      const show = (c: HeldClaim): void =>
-        world.print(
+      const show = (c: HeldClaim | null): void =>
+        c === null
+          ? world.print(`#${issueNumber} is not claimed; this laptop's saved work is what would be handed over`)
+          : world.print(
           [
             `#${issueNumber} is claimed by ${c.founder} on ${c.laptop} since ${new Date(c.since).toISOString()}`,
             `labels: ${c.labels.join(", ") || "none"}`,
             `pull request: ${c.pr === null ? "none" : `#${c.pr}`}`,
           ].join("\n"),
         );
-      const result = await releaseClaim(target.deps, { issueNumber }, async (claim) => {
+      const handover = values.handover === true;
+      const result = await releaseClaim(target.deps, { issueNumber, handover }, async (claim) => {
         show(claim);
-        return values.yes || (await world.ask("Release it? Type yes: ")).trim() === "yes";
+        const question = handover ? "Hand it over? Type yes: " : "Release it? Type yes: ";
+        return values.yes || (await world.ask(question)).trim() === "yes";
       });
       world.print(`#${issueNumber}: ${result}`);
-      return result === "released" ? 0 : 1;
+      return result === "released" || result === "handed-over" ? 0 : 1;
     }
 
     case "status": {

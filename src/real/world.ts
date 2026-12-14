@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import type { CliTarget, CliWorld, Laptop, Settings } from "../cli.js";
+import { stateLedger } from "../interruptions.js";
 import { makeCopies } from "../repo-sync.js";
 import { writeFactoryGitConfig } from "../git-config.js";
 import { withLabelNames } from "../label-names.js";
@@ -101,6 +102,7 @@ async function openTarget(env: Record<string, string | undefined>, path: string 
       gh,
       clock: realClock,
       state: fileState(join(root, "state.json")),
+      ledger: stateLedger(realStateRepo(paths.stateCopy), repo),
       host: realHost(repo, dirs.clone),
       agent: realAgent(dirs, repo, { runMinutes: settings.runMinutes ?? 60, iterations }),
       workspaceFor: (n) => realWorkspace(dirs, repo, n),

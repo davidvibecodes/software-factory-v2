@@ -3,6 +3,8 @@ import type { AgentProvider, RunKind } from "./agent.js";
 import { blockingState, claimApproved, claimIssue, selectNextIssue } from "./claim.js";
 import type { Clock } from "./clock.js";
 import { FACTORY_MARKER } from "./factory-comment.js";
+import { pendingHandover, resumedProgress } from "./handover.js";
+import type { InterruptionLedger } from "./interruptions.js";
 import type { GitHubPort, Issue } from "./github.js";
 import { guardIsLive } from "./guard.js";
 import type { Host } from "./host.js";
@@ -17,7 +19,7 @@ import type { SyncCopies } from "./repo-sync.js";
 import type { IssueState, StateStore } from "./state.js";
 import type { WorkspacePort } from "./workspace.js";
 
-const WEEKLY_STOP = 0.85;
+const WEEKLY_LIMIT = 0.85; // the default, when the founder has not chosen one
 
 export interface SessionDeps {
   gh: GitHubPort;
@@ -37,6 +39,8 @@ export interface SessionDeps {
   presence?: PresenceDeps;
   // Keeps the laptop's copies current. Called only between runs, so a copy never changes under a worker.
   copies?: SyncCopies;
+  // The interruption counts shared by every laptop, from the state repository.
+  ledger?: InterruptionLedger;
 }
 
 // This founder's presence marker. The publisher writes it; the target and version go in its record.
@@ -52,6 +56,7 @@ export interface SessionOptions {
   sessionId: string;
   maxIssues?: number;
   weeklyUse?: number; // 0 to 1, when already known before the first run
+  weeklyLimit?: number; // 0 to 1: stop claiming at this weekly usage, 85% by default
   stopRequested?: () => Promise<boolean>; // asked between issues
   // Monitor mode: stay up when the queue is empty, and check again on every cycle instead of ending.
   watch?: boolean;
@@ -82,7 +87,10 @@ const CAUSE_TEXT: Record<ReleaseCause, string> = {
 };
 
 // What the next claim is for: a new issue to build, or an approved pull request to merge.
-type Job = { kind: "build"; issue: Issue } | { kind: "merge"; issue: Issue; branch: string };
+type Job =
+  | { kind: "build"; issue: Issue }
+  | { kind: "resume"; issue: Issue; branch: string }
+  | { kind: "merge"; issue: Issue; branch: string };
 
 export async function runSession(deps: SessionDeps, options: SessionOptions): Promise<SessionReport> {
   const { gh, state, host } = deps;
@@ -125,7 +133,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
         heartbeat: deps.clock.now(),
         sessionStart,
         weeklyUsage: weeklyUse === undefined ? null : Math.round(weeklyUse * 100),
-        threshold: WEEKLY_STOP * 100,
+        threshold: (options.weeklyLimit ?? WEEKLY_LIMIT) * 100,
         factoryVersion,
       });
       if (!ok) print("the presence marker was moved by another write and is not being updated");
@@ -203,10 +211,16 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
   // The factory's own draft for an issue with saved work here does not count against it.
   const closedByOthers = async (): Promise<Set<number>> => {
     const { issues } = await state.read();
-    const others = (await gh.openWriterPrCloses()).filter(
-      (pr) => !(issues[pr.issue]?.progress && pr.branch === branchFor(options.founder, pr.issue)),
-    );
-    return new Set(others.map((pr) => pr.issue));
+    const others: number[] = [];
+    for (const pr of await gh.openWriterPrCloses()) {
+      // The factory's own draft for saved work here, or for work handed over, does not count against the issue.
+      const own = issues[pr.issue]?.branch ?? branchFor(options.founder, pr.issue);
+      if (issues[pr.issue]?.progress && pr.branch === own) continue;
+      const issue = await gh.getIssue(pr.issue).catch(() => undefined);
+      if (issue && pendingHandover(issue)?.branch === pr.branch) continue;
+      others.push(pr.issue);
+    }
+    return new Set(others);
   };
 
   const nextIssue = async (): Promise<Issue | undefined> => {
@@ -237,7 +251,8 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
       // The assignee's branch holds the work, and the assignee stays on the issue while the pull request waits.
       const founder = issue.assignees[0];
       if (!founder) continue;
-      const branch = branchFor(founder, issue.number);
+      // A handed-over issue's pull request is on the branch its handover names, not on the resuming founder's.
+      const branch = pendingHandover(issue)?.branch ?? branchFor(founder, issue.number);
       const pr = await gh.findPr(branch);
       if (pr === null) {
         const reason = "its pull request was closed before it merged";
@@ -250,15 +265,43 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     return undefined;
   };
 
+  // An issue whose handover is pending: a founder's session resumes its branch with a fresh claim.
+  const nextHandover = async (): Promise<{ issue: Issue; branch: string } | undefined> => {
+    for (const issue of await gh.listIssues()) {
+      const handed = pendingHandover(issue);
+      if (
+        !handed ||
+        issue.state !== "open" ||
+        !issue.labels.includes("ready-for-agent") ||
+        issue.assignees.length ||
+        issue.openSubIssues ||
+        seen.has(issue.number)
+      ) {
+        continue;
+      }
+      // The issue text changed since the handover, so the handed-over work is out of date: a person decides.
+      if (handed.textHash !== textHash(issue)) {
+        const reason = "its text changed after the handover";
+        await readyForHuman(gh, issue.number, reason);
+        record({ number: issue.number, outcome: "ready-for-human", reason, dropped: [] });
+        continue;
+      }
+      if (!(await blockingState(gh, issue))) return { issue, branch: handed.branch };
+    }
+    return undefined;
+  };
+
   const nextJob = async (): Promise<Job | undefined> => {
     const approved = await nextApproved();
     if (approved) return { kind: "merge", ...approved };
+    const handed = await nextHandover();
+    if (handed) return { kind: "resume", ...handed };
     const issue = await nextIssue();
     return issue ? { kind: "build", issue } : undefined;
   };
 
   const restartClean = async (n: number): Promise<void> => {
-    const pr = await gh.findPr(branchFor(options.founder, n));
+    const pr = await gh.findPr((await state.read()).issues[n]?.branch ?? branchFor(options.founder, n));
     if (pr !== null) await gh.closePr(pr);
     const ws = deps.workspaceFor(n);
     if (await ws.exists()) await ws.remove();
@@ -268,7 +311,8 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
   const work = async (n: number): Promise<IssueOutcome> => {
     const ws = deps.workspaceFor(n);
     const attempt = async (): Promise<IssueOutcome> => {
-      const progress = (await state.read()).issues[n]!.progress!;
+      const current = (await state.read()).issues[n]!;
+      const progress = current.progress!;
       const save = () => update(n, (r) => (r.progress = structuredClone(progress)));
       try {
         return await runIssue(
@@ -276,7 +320,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
             gh, ws, agent, clock: deps.clock, sessionId: options.sessionId,
             redact: deps.redact, ciWaitMs: deps.ciWaitMs,
           },
-          { issueNumber: n, founder: options.founder, progress, save },
+          { issueNumber: n, founder: options.founder, progress, save, resumeFrom: current.branch },
         );
       } finally {
         await save();
@@ -313,7 +357,10 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
     await recover();
     for (;;) {
       if (await options.stopRequested?.()) return "stopped by the founder";
-      if (weeklyUse !== undefined && weeklyUse >= WEEKLY_STOP) return "the weekly usage window is at 85% or more";
+      const limit = options.weeklyLimit ?? WEEKLY_LIMIT;
+      if (weeklyUse !== undefined && weeklyUse >= limit) {
+        return `the weekly usage window is at ${Math.round(limit * 100)}% or more`;
+      }
       if (options.maxIssues !== undefined && claimed >= options.maxIssues) return "the issue limit was reached";
 
       for (const line of (await deps.copies?.syncIfDue()) ?? []) print(line);
@@ -345,7 +392,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
         r.approved = job.kind === "merge";
       });
       const claim =
-        job.kind === "build" ? await claimIssue(gh, issue, options.founder, sha) : await claimApproved(gh, n, sha);
+        job.kind === "merge" ? await claimApproved(gh, n, sha) : await claimIssue(gh, issue, options.founder, sha);
       if (claim !== "claimed") {
         await update(n, (r) => {
           delete r.claimSha;
@@ -358,6 +405,14 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
       await setMarkerState("claimed");
 
       try {
+        if (job.kind === "resume") {
+          // Its implement run and review were done before the handover, so the resume starts at the check.
+          await update(n, (r) => {
+            r.textHash = hash;
+            r.branch = job.branch;
+            r.progress = resumedProgress();
+          });
+        }
         if (job.kind === "build") {
           const stale =
             before?.progress && (before.textHash !== hash || (before.progress.started && !(await deps.workspaceFor(n).exists())));
@@ -369,7 +424,7 @@ export async function runSession(deps: SessionDeps, options: SessionOptions): Pr
         }
 
         const outcome =
-          job.kind === "build"
+          job.kind !== "merge"
             ? await work(n)
             : await mergeApproved(
                 {

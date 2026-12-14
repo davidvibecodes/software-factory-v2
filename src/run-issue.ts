@@ -29,10 +29,12 @@ export async function runIssue(
     founder,
     progress = newProgress(),
     save = async () => {},
-  }: { issueNumber: number; founder: string; progress?: Progress; save?: () => Promise<void> },
+    resumeFrom,
+  }: { issueNumber: number; founder: string; progress?: Progress; save?: () => Promise<void>; resumeFrom?: string },
 ): Promise<IssueOutcome> {
   const { gh, ws, agent, redact } = deps;
-  const branch = branchFor(founder, issueNumber);
+  // A handed-over issue continues on the branch its handover named, which was pushed before the handover.
+  const branch = resumeFrom ?? branchFor(founder, issueNumber);
   const dropped = new Set<string>();
   const run = async (kind: RunKind) => {
     const { result, stop } = await agentRun(agent, issueNumber, ws.path, kind, progress, save);
@@ -64,7 +66,8 @@ export async function runIssue(
 
   const work = async (): Promise<Stop | null> => {
     if (!progress.started) {
-      if ((await ws.create(branch)) === "red") return { kind: "default-branch-red" };
+      const setup = resumeFrom === undefined ? await ws.create(branch) : await ws.attach(branch);
+      if (setup === "red") return { kind: "default-branch-red" };
       progress.started = true;
       await save();
     }

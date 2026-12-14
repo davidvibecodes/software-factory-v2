@@ -1,5 +1,6 @@
 import type { GitHubPort, Issue } from "./github.js";
 import { isWriter } from "./issue-text.js";
+import { pendingHandover } from "./handover.js";
 import { claimRef } from "./outcomes.js";
 
 export type Outcome =
@@ -59,7 +60,8 @@ export async function blockingState(gh: GitHubPort, issue: Issue): Promise<Block
 // Returns the next issue the session may claim, in queue order (lowest number first).
 export async function selectNextIssue(gh: GitHubPort, opts: SelectOptions): Promise<Outcome> {
   const candidates = (await gh.listIssues())
-    .filter((i) => i.state === "open" && i.labels.includes("ready-for-agent") && i.assignees.length === 0 && !opts.exclude?.has(i.number))
+    // A handed-over issue is resumed from its branch, never built again from scratch.
+    .filter((i) => i.state === "open" && i.labels.includes("ready-for-agent") && i.assignees.length === 0 && !opts.exclude?.has(i.number) && pendingHandover(i) === null)
     .sort((a, b) => a.number - b.number);
 
   for (const issue of candidates) {

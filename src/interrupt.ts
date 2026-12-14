@@ -1,5 +1,6 @@
 import type { InterruptCause } from "./agent-run.js";
 import type { GitHubPort } from "./github.js";
+import type { InterruptionLedger } from "./interruptions.js";
 import { releaseMergeLockOf } from "./merge-lock.js";
 import { awaitingReview, claimRef, readyForHuman } from "./outcomes.js";
 import { requeue } from "./release.js";
@@ -18,6 +19,8 @@ export interface InterruptDeps {
   gh: GitHubPort;
   state: StateStore;
   workspaceFor: (issueNumber: number) => WorkspacePort;
+  // The counts shared by every laptop. Without it, the count is this laptop's own.
+  ledger?: InterruptionLedger;
 }
 
 // Releases a claimed issue, keeping its saved work. The third counted interruption hands it to a human.
@@ -39,7 +42,12 @@ export async function interrupt(deps: InterruptDeps, issueNumber: number, cause:
   }
   if (!record.pendingCause) {
     record.pendingCause = cause;
-    if (COUNTED.has(cause)) record.interruptions++;
+    // Counted once per claim, on whichever laptop it happened: a retry of this release never counts it again.
+    if (COUNTED.has(cause)) {
+      record.interruptions = deps.ledger
+        ? await deps.ledger.record(issueNumber, record.claimSha)
+        : record.interruptions + 1;
+    }
     await state.write(local);
   }
 
@@ -53,10 +61,11 @@ export async function interrupt(deps: InterruptDeps, issueNumber: number, cause:
     if ((record.progress?.commits ?? 0) > 0 && (await ws.exists())) {
       await ws.restoreLocked();
       if ((await ws.hasChanges()) && (await ws.pushWithLease()) !== null) {
-        await ensureDraftPr(gh, branchFor(founder, issueNumber), issueNumber);
+        await ensureDraftPr(gh, record.branch ?? branchFor(founder, issueNumber), issueNumber);
       }
     }
     await readyForHuman(gh, issueNumber, `it was interrupted ${record.interruptions} times`);
+    await deps.ledger?.clear(issueNumber);
     delete local.issues[issueNumber];
   } else {
     await requeue(gh, issueNumber, founder, record.claimSha);
