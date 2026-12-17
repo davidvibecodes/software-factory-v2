@@ -307,9 +307,13 @@ async function failureScenario(owner: string, targets: Target[]): Promise<Claim[
   return claims;
 }
 
-// Waits until an agent is working on the issue, so that there is something to interrupt.
+// Waits until an agent is working on the issue, so that there is something to interrupt. A session that
+// resumes saved work starts at the review run, so either phase counts; once the issue has merged, nothing is left to interrupt.
 const running = (session: ReturnType<typeof startFactory>, n: number) =>
-  session.until(() => session.output().includes(`#${n}: implement run`));
+  session.until(() => {
+    const output = session.output();
+    return (output.includes(`#${n}: implement run`) || output.includes(`#${n}: review run`)) && !output.includes(`#${n}: merged`);
+  });
 
 const released = (t: Target, n: number): boolean => !claimed(t, n) && hasLabel(t, n, "ready-for-agent");
 
