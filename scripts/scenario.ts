@@ -79,22 +79,23 @@ async function createTarget(owner: string, kind: Kind): Promise<Target> {
   run("git", ["init", "--quiet", "-b", "main"], path);
   run("git", ["add", "."], path);
   run("git", ["commit", "--quiet", "-m", "Throwaway target"], path);
-  gh("repo", "create", repo, kind === "node" ? "--private" : "--public", "--source", path, "--remote", "origin", "--push");
+  // Public, because branch rules need a paid plan for private repositories.
+  gh("repo", "create", repo, "--public", "--source", path, "--remote", "origin", "--push");
 
   // Onboarding is interactive, and creates the labels.
   spawnSync(factory, ["onboard", path], { stdio: "inherit" });
 
-  if (kind === "python") {
-    execFileSync("gh", ["api", "-X", "PUT", `repos/${repo}/branches/main/protection`, "--input", "-"], {
-      input: JSON.stringify({
-        required_status_checks: { strict: false, contexts: ["test"] },
-        enforce_admins: true,
-        required_pull_request_reviews: null,
-        restrictions: null,
-      }),
-      stdio: ["pipe", "ignore", "inherit"],
-    });
-  }
+  // The rule the README asks for: one approval, and the CI check. Admins are not enforced, so the scenario can still push
+  // its own commits to main; the factory itself refuses to merge without an approval.
+  execFileSync("gh", ["api", "-X", "PUT", `repos/${repo}/branches/main/protection`, "--input", "-"], {
+    input: JSON.stringify({
+      required_status_checks: { strict: false, contexts: ["test"] },
+      enforce_admins: false,
+      required_pull_request_reviews: { required_approving_review_count: 1 },
+      restrictions: null,
+    }),
+    stdio: ["pipe", "ignore", "inherit"],
+  });
   const checked = spawnSync(factory, ["preflight", path], { stdio: "inherit" });
   if (checked.status !== 0) throw new Error(`preflight failed for ${repo}`);
   return { repo, path, kind };
@@ -307,9 +308,13 @@ async function failureScenario(owner: string, targets: Target[]): Promise<Claim[
   return claims;
 }
 
-// Waits until an agent is working on the issue, so that there is something to interrupt.
+// Waits until an agent is working on the issue, so that there is something to interrupt. A session that
+// resumes saved work starts at the review run, so either phase counts; once the issue has merged, nothing is left to interrupt.
 const running = (session: ReturnType<typeof startFactory>, n: number) =>
-  session.until(() => session.output().includes(`#${n}: implement run`));
+  session.until(() => {
+    const output = session.output();
+    return (output.includes(`#${n}: implement run`) || output.includes(`#${n}: review run`)) && !output.includes(`#${n}: merged`);
+  });
 
 const released = (t: Target, n: number): boolean => !claimed(t, n) && hasLabel(t, n, "ready-for-agent");
 
@@ -384,7 +389,7 @@ if (!scenario) {
   process.exit(2);
 }
 const owner = gh("api", "user", "-q", ".login");
-console.log(`${scenario.title} creates throwaway repositories under ${owner} (scenario 1 makes one of them public),`);
+console.log(`${scenario.title} creates public throwaway repositories under ${owner},`);
 console.log("runs real agents on your Claude usage window, and onboards this laptop.");
 if ((await ask("Type yes to continue: ")) !== "yes") process.exit(1);
 

@@ -18,6 +18,7 @@ function cli(script: RunResult[] = [], issues: Issue[] = [queued(3)]) {
   let stopAt: number | undefined;
   const stops: string[] = [];
   const target: CliTarget = {
+    name: "davidvibecodes/software-factory-v2",
     deps: h.deps,
     fs: w.fs,
     probes: w.probes,
@@ -76,17 +77,26 @@ describe("factory run", () => {
     expect((await c.gh.getIssue(4)).assignees).toEqual([]);
   });
 
-  it("watches while another session holds a claim, then lists what a person must move", async () => {
+  it("a monitor stays up while another session holds a claim, takes an issue once it is ready, and stops on request", async () => {
     const others = { ...queued(2), labels: ["agent:implement"], assignees: ["ana"] };
     const c = cli([DID, REVIEW], [others, { ...queued(5), assignees: ["bo"] }]);
     c.clock.every(12 * 60_000, async () => {
       c.gh.personEdit(2, (i) => (i.state = "closed"));
       if (!(await c.gh.listIssues()).some((i) => i.number === 3)) c.gh.add(queued(3));
     });
+    c.clock.every(30 * 60_000, async () => void (await c.factory("stop", "/repo")));
     expect(await c.factory("run", "/repo", "--watch")).toBe(0);
-    expect((await c.gh.getIssue(3)).labels).toEqual([]);
-    expect(c.text()).toMatch(/#5: skipped \(it has an assignee\)/);
-    expect(c.clock.now()).toBeGreaterThanOrEqual(10 * 60_000);
+    expect(c.gh.merged).toHaveLength(1);
+    expect(c.text()).toContain("stopped by the founder");
+    expect(c.clock.now()).toBeGreaterThanOrEqual(30 * 60_000);
+  });
+
+  it("the monitor command stays up the same way", async () => {
+    const c = cli([], []);
+    c.clock.every(25 * 60_000, async () => void (await c.factory("stop", "/repo")));
+    expect(await c.factory("monitor", "/repo")).toBe(0);
+    expect(c.text()).toContain("stopped by the founder");
+    expect(c.clock.now()).toBeGreaterThanOrEqual(25 * 60_000);
   });
 
   it("finishes the issue in hand, merge included, when stop is requested", async () => {

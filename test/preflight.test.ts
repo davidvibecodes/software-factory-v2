@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { MARKER_CYCLE_MS } from "../src/marker.js";
 import { preflight } from "../src/preflight.js";
+import { DESIGN_REPO, PROGRESS_REPO, STATE_REPO, type SyncRecord } from "../src/repo-sync.js";
 import { paths, ready } from "./onboarding-harness.js";
 
 type World = ReturnType<typeof ready>;
@@ -7,6 +9,12 @@ const check = async (change: (w: World) => void = () => {}) => {
   const w = ready();
   change(w);
   return { ...w, result: await preflight(w.fs, w.probes, paths, w.target) };
+};
+// Changes the sync record that the laptop left behind.
+const editRecord = (w: World, change: (record: SyncRecord) => void) => {
+  const record = JSON.parse(w.fs.files.get(paths.syncRecord)!) as SyncRecord;
+  change(record);
+  w.fs.files.set(paths.syncRecord, JSON.stringify(record));
 };
 
 describe("preflight", () => {
@@ -31,8 +39,11 @@ describe("preflight", () => {
     ["gh signed out", (w) => (w.probes.gh = null), /gh auth/],
     ["claude signed out", (w) => (w.probes.claude = false), /claude/],
     ["an API key", (w) => (w.probes.env.ANTHROPIC_API_KEY = "k"), /ANTHROPIC_API_KEY/],
-    ["factory behind", (w) => (w.probes.repo.behind = true), /behind/],
     ["factory dirty", (w) => (w.probes.repo.dirty = true), /local changes/],
+    ["a copy never synced", (w) => w.fs.files.delete(paths.syncRecord), /never been synced/],
+    ["no access record for the design repo", (w) => editRecord(w, (r) => delete r.access[DESIGN_REPO]), /design/],
+    ["no write access to the state repo", (w) => editRecord(w, (r) => (r.access[STATE_REPO].permission = "read")), /write access to theultimatebaka\/software-factory-state/],
+    ["no write access to the progress repo", (w) => editRecord(w, (r) => (r.access[PROGRESS_REPO].permission = "none")), /write access to davidvibecodes\/software-factory-v2/],
     ["a missing skill link", (w) => w.fs.links.delete("/home/f/.claude/skills/tdd"), /tdd/],
     ["a link elsewhere", (w) => w.fs.links.set("/home/f/.claude/skills/tdd", "/other"), /tdd/],
     ["a skill plugin", (w) => (w.probes.pluginList = [{ id: "superpowers@synced", enabled: true }]), /superpowers/],
@@ -41,6 +52,7 @@ describe("preflight", () => {
     ["no write access", (w) => (w.target.permission = "triage"), /write access/],
     ["issues off", (w) => (w.target.issuesEnabled = false), /[Ii]ssues/],
     ["no squash", (w) => (w.target.squashAllowed = false), /[Ss]quash/],
+    ["no approval rule", (w) => (w.target.requiresApproval = false), /approval rule/],
     ["a missing label", (w) => (w.target.labels = w.target.labels.filter((l) => l !== "agent:blocked")), /agent:blocked/],
     ["a missing agent doc", (w) => delete w.target.files["docs/agents/domain.md"], /domain\.md/],
     ["no Agent skills section", (w) => (w.target.files["CLAUDE.md"] = "hi"), /Agent skills/],
@@ -62,14 +74,28 @@ describe("preflight", () => {
     expect(result.failures).toEqual([]);
   });
 
-  it("warns, without stopping, on approval rules, model variables and an effort cap", async () => {
+  it("warns, and does not stop, when the last sync is more than three cycles old", async () => {
+    const w = ready(Date.now() - 4 * MARKER_CYCLE_MS);
+    const result = await preflight(w.fs, w.probes, paths, w.target);
+    expect(result.failures).toEqual([]);
+    expect(result.warnings.join("\n")).toMatch(/last synced \d+ minutes ago/);
+  });
+
+  it("warns with the reason when the last sync failed, keeping the last good copy in use", async () => {
+    const w = ready();
+    editRecord(w, (r) => (r.repos[PROGRESS_REPO].failure = "the tag stable does not exist"));
+    const result = await preflight(w.fs, w.probes, paths, w.target);
+    expect(result.failures).toEqual([]);
+    expect(result.warnings.join("\n")).toMatch(/the tag stable does not exist/);
+  });
+
+  it("warns, without stopping, on model variables and an effort cap", async () => {
     const { result } = await check((w) => {
-      w.target.requiresApproval = true;
       w.probes.env.ANTHROPIC_MODEL = "x";
       w.fs.files.set("/home/f/.claude/settings.json", '{"maxEffortLevel":"low"}');
     });
     expect(result.failures).toEqual([]);
-    expect(result.warnings.join("\n")).toMatch(/approval[\s\S]*|ANTHROPIC_MODEL/);
-    expect(result.warnings).toHaveLength(3);
+    expect(result.warnings.join("\n")).toMatch(/ANTHROPIC_MODEL/);
+    expect(result.warnings).toHaveLength(2);
   });
 });

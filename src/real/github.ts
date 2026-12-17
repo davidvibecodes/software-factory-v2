@@ -2,6 +2,7 @@
 // because only a push can update or delete a ref conditionally on its current value.
 import type { InlineComment } from "../agent.js";
 import type { CheckStatus, ClaimInfo, GitHubPort, Issue, LockInfo, MergeResult, Permission } from "../github.js";
+import { humanApproved } from "../approval.js";
 import { exec, git, must } from "./exec.js";
 
 const NO_CHECKS_GRACE_MS = 60_000;
@@ -186,6 +187,7 @@ export function realGitHub(repo: string, clone: string): GitHubPort {
         await post([]);
       }
     },
+    approved: async (pr) => humanApproved(await pages(`${base}/pulls/${pr}/reviews`)),
     closePr: async (pr) => void (await api(`${base}/pulls/${pr}`, "PATCH", { state: "closed" })),
     openWriterPrCloses: async () => {
       const [o, name] = repo.split("/");

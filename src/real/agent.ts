@@ -1,5 +1,6 @@
 // The agent boundary: Sandcastle's no-sandbox provider driving the founder's own `claude`.
 import { claudeCode, run } from "@ai-hero/sandcastle";
+import { leanArgs } from "../lean-profile.js";
 import { noSandbox } from "@ai-hero/sandcastle/sandboxes/no-sandbox";
 import type { AgentProvider, InlineComment, RunKind, RunResult } from "../agent.js";
 import { logPath } from "../logs.js";
@@ -95,7 +96,11 @@ async function settingsFor(model: string, effort: string) {
   return { forced, settings };
 }
 
-export function realAgent(dirs: TargetDirs, tag: string, options: { runMinutes: number; iterations: number }): AgentProvider {
+export function realAgent(
+  dirs: TargetDirs,
+  tag: string,
+  options: { runMinutes: number; iterations: number; lean?: boolean },
+): AgentProvider {
   return {
     run: async (issueNumber, workingCopy, kind = "implement", resume, onSession): Promise<RunResult> => {
       let announced: Promise<void> | undefined;
@@ -115,7 +120,7 @@ export function realAgent(dirs: TargetDirs, tag: string, options: { runMinutes: 
           agent: claudeCode(model, {
             effort,
             env: { ...forced, FACTORY_RUN_TAG: tag },
-            extraArgs: ["--settings", JSON.stringify(settings)],
+            extraArgs: ["--settings", JSON.stringify(settings), ...leanArgs(options.lean === true)],
           }),
           sandbox: noSandbox(),
           cwd: workingCopy,

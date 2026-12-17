@@ -48,7 +48,7 @@ export class FakeProbes implements Probes {
   git: Record<string, string> = { "user.name": "F", "user.email": "f@example.com" };
   gh: string | null = "founder";
   claude = true;
-  repo = { behind: false, dirty: false };
+  repo = { dirty: false };
   pluginList: { id: string; enabled: boolean }[] = [];
   weekly: number | undefined = 0.2;
 
@@ -67,7 +67,7 @@ export class FakeTarget implements TargetProbes {
   permission = "write";
   issuesEnabled = true;
   squashAllowed = true;
-  requiresApproval = false;
+  requiresApproval = true;
   labels: string[] = [];
   files: Record<string, string> = {};
   ignored = true;

@@ -12,6 +12,9 @@ export type IssueOutcome = MergeOutcome | { kind: "needs-info"; reason: string; 
 export const branchFor = (founder: string, issueNumber: number): string =>
   `factory/${founder}/issue-${issueNumber}`;
 
+// Changed lines above which a review run follows the implement run. The project settings file can set it.
+export const DEFAULT_REVIEW_LINES = 400;
+
 type Stop =
   | { kind: "human"; reason: string }
   | { kind: "needs-info"; reason: string }
@@ -29,10 +32,20 @@ export async function runIssue(
     founder,
     progress = newProgress(),
     save = async () => {},
-  }: { issueNumber: number; founder: string; progress?: Progress; save?: () => Promise<void> },
+    resumeFrom,
+    reviewLines = DEFAULT_REVIEW_LINES,
+  }: {
+    issueNumber: number;
+    founder: string;
+    progress?: Progress;
+    save?: () => Promise<void>;
+    resumeFrom?: string;
+    reviewLines?: number;
+  },
 ): Promise<IssueOutcome> {
   const { gh, ws, agent, redact } = deps;
-  const branch = branchFor(founder, issueNumber);
+  // A handed-over issue continues on the branch its handover named, which was pushed before the handover.
+  const branch = resumeFrom ?? branchFor(founder, issueNumber);
   const dropped = new Set<string>();
   const run = async (kind: RunKind) => {
     const { result, stop } = await agentRun(agent, issueNumber, ws.path, kind, progress, save);
@@ -64,7 +77,8 @@ export async function runIssue(
 
   const work = async (): Promise<Stop | null> => {
     if (!progress.started) {
-      if ((await ws.create(branch)) === "red") return { kind: "default-branch-red" };
+      const setup = resumeFrom === undefined ? await ws.create(branch) : await ws.attach(branch);
+      if (setup === "red") return { kind: "default-branch-red" };
       progress.started = true;
       await save();
     }
@@ -83,13 +97,19 @@ export async function runIssue(
       await save();
     }
 
+    // The review run follows only a change above the threshold. The decision is kept, so a resume does not make it again.
     if (!progress.review) {
-      await gh.setLabels(issueNumber, ["agent:review"], ["agent:implement"]);
-      const { result, stop } = await run("review");
-      if (stop) return stop;
-      progress.review = { summary: result.summary, inline: result.inline };
-      await gh.setLabels(issueNumber, ["agent:implement"], ["agent:review"]);
-      await save();
+      if ((await ws.changedLines()) <= reviewLines) {
+        progress.review = {};
+        await save();
+      } else {
+        await gh.setLabels(issueNumber, ["agent:review"], ["agent:implement"]);
+        const { result, stop } = await run("review");
+        if (stop) return stop;
+        progress.review = { summary: result.summary, inline: result.inline };
+        await gh.setLabels(issueNumber, ["agent:implement"], ["agent:review"]);
+        await save();
+      }
     }
 
     // Past this point the merge flow verifies; a resumed copy may be part way through a merge.
@@ -147,6 +167,22 @@ export async function runIssue(
   }
 
   return { ...stop, dropped: paths() };
+}
+
+// The merge-only pass for a pull request that a person has approved: the issue branch in a fresh working copy, then the merge flow.
+export async function mergeApproved(
+  deps: MergeDeps,
+  { issueNumber, branch, save = async () => {} }: { issueNumber: number; branch: string; save?: () => Promise<void> },
+): Promise<IssueOutcome> {
+  const { gh, ws } = deps;
+  if ((await ws.attach(branch)) === "red") return { kind: "default-branch-red", dropped: [] };
+  const prNumber = await gh.findPr(branch);
+  if (prNumber === null) {
+    const reason = "its pull request was closed before it merged";
+    await readyForHuman(gh, issueNumber, reason);
+    return { kind: "ready-for-human", reason, dropped: [] };
+  }
+  return mergeFlow(deps, { issueNumber, prNumber, branch, workingCopy: ws.path, progress: newProgress(), save });
 }
 
 export async function ensureDraftPr(gh: GitHubPort, branch: string, issueNumber: number): Promise<number> {

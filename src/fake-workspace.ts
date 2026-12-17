@@ -12,6 +12,9 @@ export class FakeWorkspace implements WorkspacePort {
   unresolved = false;
   dropped: string[] = [];
   changes = true;
+  // Above the default review threshold, so the review run happens as it always did in these tests.
+  lines = 1000;
+  checkOutputText = "check output";
   checks: CheckResult[] = [];
   defaultBranchCheck: CheckResult = "green";
   rejectPush = false;
@@ -25,6 +28,13 @@ export class FakeWorkspace implements WorkspacePort {
   async create(_branch: string) {
     this.created = true;
     this.creations++;
+    this.removed = false;
+    return this.setupResult;
+  }
+
+  // The issue branch is there already, so this is not counted as a new working copy.
+  async attach(_branch: string) {
+    this.created = true;
     this.removed = false;
     return this.setupResult;
   }
@@ -55,6 +65,14 @@ export class FakeWorkspace implements WorkspacePort {
 
   async hasChanges() {
     return this.changes;
+  }
+
+  async changedLines() {
+    return this.lines;
+  }
+
+  lastCheckOutput(): string {
+    return this.checkOutputText;
   }
 
   async runCheck(): Promise<CheckResult> {

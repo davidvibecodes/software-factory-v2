@@ -67,6 +67,7 @@ export function realWorkspace(dirs: TargetDirs, tag: string, issueNumber: number
   const base = async () => `origin/${await defaultBranch(dirs.clone)}`;
   const merging = async () => (await exec("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { cwd: path })).code === 0;
   const unmerged = () => git(path, "diff", "--name-only", "--diff-filter=U");
+  let checkOutput = "";
 
   const remove = async (): Promise<void> => {
     if (!existsSync(path)) return;
@@ -84,6 +85,16 @@ export function realWorkspace(dirs: TargetDirs, tag: string, issueNumber: number
       const from = await fetchDefault(dirs.clone);
       await git(dirs.clone, "worktree", "prune");
       await git(dirs.clone, "worktree", "add", "--no-track", "-B", branch, path, from);
+      const commands = await commandsFromDefault(dirs.clone, from);
+      copyUntracked(dirs, path, commands.untracked);
+      return shell(commands.setup, path, tag, log("setup.log"));
+    },
+    attach: async (branch) => {
+      await remove();
+      const from = await fetchDefault(dirs.clone);
+      await git(dirs.clone, "fetch", "--no-tags", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+      await git(dirs.clone, "worktree", "prune");
+      await git(dirs.clone, "worktree", "add", "--no-track", "-B", branch, path, `origin/${branch}`);
       const commands = await commandsFromDefault(dirs.clone, from);
       copyUntracked(dirs, path, commands.untracked);
       return shell(commands.setup, path, tag, log("setup.log"));
@@ -142,13 +153,24 @@ export function realWorkspace(dirs: TargetDirs, tag: string, issueNumber: number
       return dropped;
     },
     hasChanges: async () => (await exec("git", ["diff", "--quiet", `${await base()}...HEAD`], { cwd: path })).code !== 0,
+    changedLines: async () => {
+      const stat = await git(path, "diff", "--numstat", `${await base()}...HEAD`);
+      return stat.split("\n").reduce((total, line) => {
+        const [added, removed] = line.split("\t");
+        return total + (Number(added) || 0) + (Number(removed) || 0);
+      }, 0);
+    },
+    lastCheckOutput: () => checkOutput,
     runCheck: async () => {
       // Only what will be pushed is checked. Leftovers are stashed, not lost; ignored files stay.
       if (await git(path, "status", "--porcelain")) {
         await git(path, "stash", "push", "--include-untracked", "-m", `factory: uncommitted before check, #${issueNumber}`);
       }
       const commands = await commandsFromDefault(dirs.clone, await base());
-      return shell(commands.check, path, tag, log("check.log"));
+      return shell(commands.check, path, tag, (text) => {
+        checkOutput = text;
+        log("check.log")(text);
+      });
     },
     runCheckOnDefaultBranch: async () => {
       const from = await fetchDefault(dirs.clone);

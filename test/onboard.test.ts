@@ -18,7 +18,9 @@ async function run(change: (w: ReturnType<typeof ready>) => void = () => {}, ans
 describe("onboard", () => {
   it("links the skills, creates the project folder, clone and machine file", async () => {
     const { fs, target } = await run((w) => w.fs.files.set("/factory/.env.example", "# defaults\n"));
-    for (const name of SKILLS) expect(fs.links.get(`/home/f/.claude/skills/${name}`)).toBe(`/factory/skills/${name}`);
+    for (const name of SKILLS) {
+      expect(fs.links.get(`/home/f/.claude/skills/${name}`)).toBe(`${paths.skillsCopy}/skills/engineering/${name}`);
+    }
     expect(fs.dirs.has(`${paths.targetDir}/untracked`)).toBe(true);
     expect(fs.files.get("/home/f/.software-factory/.env")).toBe("# defaults\n");
     expect(target.cloned).toBe(true);
@@ -57,7 +59,7 @@ describe("onboard", () => {
 
   it("creates only the missing labels, once the agent docs exist", async () => {
     const { target } = await run((w) => (w.target.labels = ["ready-for-agent", "bug"]));
-    expect(target.created).toHaveLength(7);
+    expect(target.created).toHaveLength(8); // four triage labels missing (ready-for-agent exists), plus the four agent labels
     expect(target.created).not.toContain("ready-for-agent");
   });
 

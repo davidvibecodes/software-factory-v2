@@ -2,7 +2,7 @@
 
 export const AGENT_DOCS = ["issue-tracker", "triage", "domain", "commands"].map((n) => `docs/agents/${n}.md`);
 export const TRIAGE_ROLES = ["needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix"];
-export const AGENT_LABELS = ["agent:implement", "agent:review", "agent:blocked"];
+export const AGENT_LABELS = ["agent:implement", "agent:review", "agent:blocked", "awaiting-review"];
 
 export interface Commands {
   setup: string;

@@ -77,4 +77,6 @@ export interface GitHubPort {
   createDraftPr(branch: string, title: string, body: string): Promise<number>;
   // Posted as a comment review: it neither approves nor requests changes.
   reviewPr(pr: number, summary: string, inline: InlineComment[]): Promise<void>;
+  // True when a person has approved it, and no later review by that person has withdrawn the approval.
+  approved(pr: number): Promise<boolean>;
 }

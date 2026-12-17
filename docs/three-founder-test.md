@@ -23,6 +23,7 @@ Run on a throwaway project, not a real one. Each founder uses their own laptop a
 1. Add `ready-for-agent` to every issue.
 2. All three start `factory run <repo-path>` at about the same moment.
 3. Watch with `factory status <repo-path>`.
+4. Approve each pull request when it is ready. An issue waits in `awaiting-review` until a person approves its pull request, and then a later pass merges it. Approve from a founder's account other than the pull request's author, because GitHub does not let an author approve their own pull request.
 
 A session ends when it finds nothing it can claim, even while others still hold issues that block the rest. Use `factory run <repo-path> --watch` to keep it waiting.
 
@@ -30,6 +31,7 @@ A session ends when it finds nothing it can claim, even while others still hold 
 
 - [ ] Each issue was claimed by exactly one founder.
 - [ ] Every issue was merged, or was handed back with a reason a person agrees with.
+- [ ] Every merge had one approval from a person other than the pull request's author.
 - [ ] Blocked issues merged in order.
 - [ ] No two pull requests for one issue.
 - [ ] `factory status` ends with no claims, a free merge lock and no saved work, on all three laptops.

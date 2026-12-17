@@ -1,5 +1,7 @@
-import { isOtherPlugin, readSettings, skillNames } from "./claude-settings.js";
+import { isOtherPlugin, readSettings, skillLinks } from "./claude-settings.js";
+import { MARKER_CYCLE_MS } from "./marker.js";
 import type { LaptopFs, Paths, Probes, TargetProbes, Tool } from "./probes.js";
+import { copyReport, readSyncRecord } from "./repo-sync.js";
 import { missingDocs, parseCommands, requiredLabels } from "./target-contract.js";
 
 const MINIMUM: Record<Tool, string> = { node: "22.22.1", claude: "2.1.336", gh: "2.46.0", git: "2.53.0" };
@@ -15,12 +17,13 @@ export interface PreflightResult {
 const older = (version: string, minimum: string): boolean =>
   version.localeCompare(minimum, undefined, { numeric: true }) < 0;
 
-// Checks only. It writes nothing to GitHub.
+// Checks only. It writes nothing and asks GitHub nothing about the factory's own copies: those come from the last sync.
 export async function preflight(
   fs: LaptopFs,
   probes: Probes,
   paths: Paths,
   target?: TargetProbes,
+  now: number = Date.now(),
 ): Promise<PreflightResult> {
   const failures: PreflightResult["failures"] = [];
   const warnings: string[] = [];
@@ -44,13 +47,13 @@ export async function preflight(
     fail("ANTHROPIC_API_KEY is set", "unset ANTHROPIC_API_KEY, and remove it from your shell profile");
   }
   const repo = await probes.factoryRepo();
-  if (repo.behind) fail("the factory repo is behind GitHub", "git pull in the factory repo");
   if (repo.dirty) fail("the factory repo has local changes", "commit or discard them in the factory repo");
 
   const personal = `${paths.home}/.claude/skills`;
-  const skills = await skillNames(fs, paths);
-  for (const name of skills) {
-    if ((await fs.readLink(`${personal}/${name}`)) !== `${paths.factoryRepo}/skills/${name}`) {
+  const links = await skillLinks(fs, paths);
+  const skills = links.map((link) => link.name);
+  for (const { name, path } of links) {
+    if ((await fs.readLink(`${personal}/${name}`)) !== path) {
       fail(`the skill link for ${name} is missing or points elsewhere`, `move ${personal}/${name} away if it is yours, then factory onboard`);
     }
   }
@@ -83,6 +86,10 @@ export async function preflight(
     warnings.push(`your effort cap (${settings!.maxEffortLevel}) will lower factory runs`);
   }
 
+  const copies = copyReport(await readSyncRecord(fs, paths), now, MARKER_CYCLE_MS);
+  failures.push(...copies.failures);
+  warnings.push(...copies.warnings);
+
   if (target) await checkTarget();
   return { failures, warnings, weeklyUse: signedIn ? await probes.weeklyUse() : undefined };
 
@@ -94,8 +101,9 @@ export async function preflight(
     }
     if (!info.issuesEnabled) fail("issues are off", "turn Issues on in the target's settings");
     if (!info.squashAllowed) fail("squash merging is not allowed", "allow squash merging in the target's settings");
-    if (info.requiresApproval) {
-      warnings.push("the target requires human approval, so pull requests will wait for a person (approval rule)");
+    // Every merge needs an approval from someone other than the author, so the target must enforce one.
+    if (!info.requiresApproval) {
+      fail("the target has no approval rule", "add a branch protection rule on the default branch that requires one approving review");
     }
     await t.ensureClone();
     const read = (path: string) => t.readDefaultBranch(path);

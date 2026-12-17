@@ -7,6 +7,9 @@ import { preflight, type PreflightResult } from "./preflight.js";
 import type { LaptopFs, Paths, Probes, TargetProbes } from "./probes.js";
 import { describeClaim, releaseClaim, type HeldClaim } from "./release.js";
 import { runSession, type SessionDeps } from "./session.js";
+import { markerRef, MarkerPublisher } from "./marker.js";
+import { FACTORY_VERSION, type SyncCopies } from "./repo-sync.js";
+import type { StateRepo } from "./state-repo.js";
 
 export interface Settings {
   maxIssues?: number;
@@ -14,16 +17,21 @@ export interface Settings {
   runMinutes?: number;
   ciWaitMinutes?: number;
   logDays?: number;
-  watchMinutes?: number;
+  watchMinutes?: number; // the monitor cycle, ten minutes by default
+  reviewLines?: number; // changed lines above which a review run follows the implement run, 400 by default
+  lean?: boolean; // the lean run profile: Claude starts without MCP servers. Off until a measured run decides it
 }
 
 export interface Laptop {
   fs: LaptopFs;
   probes: Probes;
   paths: Paths;
+  copies?: SyncCopies; // the laptop's copies of the progress, skills and state repositories
+  stateRepo?: StateRepo; // the state repository, through its clone on this laptop
 }
 
 export interface CliTarget extends Laptop {
+  name: string; // owner/repo
   deps: SessionDeps;
   target: TargetProbes;
   settings: Settings; // the project's settings file
@@ -47,9 +55,10 @@ export interface CliWorld {
 const USAGE = `Usage:
   factory onboard [repo-path]
   factory preflight [repo-path]
-  factory run <repo-path> [--max-issues N] [--watch]
+  factory run <repo-path> [--max-issues N] [--watch] [--weekly-limit PCT]
+  factory monitor <repo-path> [--max-issues N] [--weekly-limit PCT]
   factory stop [repo-path]
-  factory release <issue> [repo-path] [--yes]
+  factory release <issue> [repo-path] [--yes] [--handover]
   factory status [repo-path]`;
 
 export async function runCli(argv: string[], world: CliWorld): Promise<number> {
@@ -58,7 +67,13 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
     parsed = parseArgs({
       args: argv,
       allowPositionals: true,
-      options: { "max-issues": { type: "string" }, watch: { type: "boolean" }, yes: { type: "boolean" } },
+      options: {
+        "max-issues": { type: "string" },
+        "weekly-limit": { type: "string" },
+        watch: { type: "boolean" },
+        yes: { type: "boolean" },
+        handover: { type: "boolean" },
+      },
     });
   } catch (error) {
     world.print(`${(error as Error).message}\n${USAGE}`);
@@ -90,9 +105,9 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
       const target = first ? await needTarget(first) : null;
       if (first && !target) return 1;
       if (target && (await isBusy(target))) return 1;
-      const { fs, probes, paths } = target ?? (await world.openLaptop());
+      const { fs, probes, paths, copies } = target ?? (await world.openLaptop());
       if (command === "onboard") {
-        await onboard(fs, probes, paths, world, target?.target);
+        await onboard(fs, probes, paths, world, target?.target, copies ? () => copies.sync() : undefined);
         return 0;
       }
       const result = await preflight(fs, probes, paths, target?.target);
@@ -100,10 +115,18 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
       return result.failures.length ? 1 : 0;
     }
 
-    case "run": {
+    // `monitor` is `run --watch`: it stays up with an empty queue and checks again on every cycle.
+    case "run":
+    case "monitor": {
       if (!first) return usage();
       const flag = values["max-issues"];
       if (flag !== undefined && !/^\d+$/.test(flag)) return usage();
+      // The flag, then the machine's file, then 85%: the share of the weekly window at which claiming stops.
+      const percent = values["weekly-limit"] ?? world.env.FACTORY_WEEKLY_LIMIT ?? "85";
+      if (!/^\d+$/.test(percent) || Number(percent) < 1 || Number(percent) > 100) return usage();
+      if (Number(percent) < 50 || Number(percent) > 95) {
+        world.print(`warning: a weekly limit of ${percent}% is outside the usual 50% to 95%`);
+      }
       // Before anything can create a sandbox.
       world.onSignals(first);
       const target = await needTarget(first);
@@ -118,16 +141,30 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
 
       const limit = flag ?? settings.maxIssues ?? world.env.FACTORY_MAX_ISSUES;
       const started = deps.clock.now();
+      const founder = (await probes.ghLogin())!;
       await runSession(
-        { ...deps, print: world.print },
         {
-          founder: (await probes.ghLogin())!,
+          ...deps,
+          print: world.print,
+          copies: target.copies,
+          presence: target.stateRepo
+            ? {
+                publisher: new MarkerPublisher(target.stateRepo, markerRef(target.name, founder)),
+                target: target.name,
+                factoryVersion: FACTORY_VERSION,
+              }
+            : undefined,
+        },
+        {
+          founder,
           laptop: world.laptop,
           sessionId: world.newSessionId(),
           maxIssues: limit === undefined || limit === "" ? undefined : Number(limit),
           weeklyUse: checked.weeklyUse,
+          weeklyLimit: Number(percent) / 100,
           stopRequested: () => target.stopRequestedSince(started),
-          watchMs: values.watch ? (settings.watchMinutes ?? 5) * 60_000 : undefined,
+          watch: command === "monitor" || values.watch === true,
+          cycleMs: (settings.watchMinutes ?? 10) * 60_000,
         },
       );
       return 0;
@@ -146,20 +183,24 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
       const issueNumber = Number(first.replace("#", ""));
       const target = await needTarget(second);
       if (!target) return 1;
-      const show = (c: HeldClaim): void =>
-        world.print(
+      const show = (c: HeldClaim | null): void =>
+        c === null
+          ? world.print(`#${issueNumber} is not claimed; this laptop's saved work is what would be handed over`)
+          : world.print(
           [
             `#${issueNumber} is claimed by ${c.founder} on ${c.laptop} since ${new Date(c.since).toISOString()}`,
             `labels: ${c.labels.join(", ") || "none"}`,
             `pull request: ${c.pr === null ? "none" : `#${c.pr}`}`,
           ].join("\n"),
         );
-      const result = await releaseClaim(target.deps, { issueNumber }, async (claim) => {
+      const handover = values.handover === true;
+      const result = await releaseClaim(target.deps, { issueNumber, handover }, async (claim) => {
         show(claim);
-        return values.yes || (await world.ask("Release it? Type yes: ")).trim() === "yes";
+        const question = handover ? "Hand it over? Type yes: " : "Release it? Type yes: ";
+        return values.yes || (await world.ask(question)).trim() === "yes";
       });
       world.print(`#${issueNumber}: ${result}`);
-      return result === "released" ? 0 : 1;
+      return result === "released" || result === "handed-over" ? 0 : 1;
     }
 
     case "status": {
@@ -172,6 +213,11 @@ export async function runCli(argv: string[], world: CliWorld): Promise<number> {
         .map((i) => i.number)
         .sort((a, b) => a - b);
       world.print(`Queue: ${list(queue)}`);
+      const waiting = (await gh.listIssues())
+        .filter((i) => i.state === "open" && i.labels.includes("awaiting-review"))
+        .map((i) => i.number)
+        .sort((a, b) => a - b);
+      world.print(`Awaiting review: ${list(waiting)}`);
       world.print("Claims:");
       const claims = (await gh.listRefs("refs/factory/claims/")).map((r) => Number(r.split("/").at(-1)));
       for (const n of claims.sort((a, b) => a - b)) {

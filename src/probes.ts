@@ -3,8 +3,12 @@
 
 export interface Paths {
   home: string;
-  factoryRepo: string;
+  factoryRepo: string; // the checkout the factory's code runs from
   targetDir: string; // ~/.software-factory/<owner>/<repo>
+  progressCopy: string; // ~/.software-factory/progress: the progress repository, on its stable tag
+  skillsCopy: string; // ~/.software-factory/skills: the skills repository, at the pin
+  stateCopy: string; // ~/.software-factory/state: a clone of the state repository
+  syncRecord: string; // ~/.software-factory/sync.json: when each copy was last synced, and access
 }
 
 export interface LaptopFs {
@@ -27,7 +31,7 @@ export interface Probes {
   gitConfig(key: string): Promise<string | null>;
   ghLogin(): Promise<string | null>;
   claudeSignedIn(): Promise<boolean>;
-  factoryRepo(): Promise<{ behind: boolean; dirty: boolean }>;
+  factoryRepo(): Promise<{ dirty: boolean }>; // local changes only; the copies are checked by the sync
   plugins(): Promise<{ id: string; enabled: boolean }[]>;
   weeklyUse(): Promise<number | undefined>; // makes one small Claude call
 }

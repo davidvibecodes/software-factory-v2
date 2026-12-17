@@ -7,6 +7,8 @@ export interface WorkspacePort {
   readonly path: string;
   // A fresh working copy of the default branch with the setup command run in it.
   create(branch: string): Promise<CheckResult>;
+  // The issue branch as last pushed, in a fresh working copy, with the setup command run in it.
+  attach(branch: string): Promise<CheckResult>;
   exists(): Promise<boolean>;
   // The filtered issue text, in the file the agent is told to read.
   writeIssueText(text: string): Promise<void>;
@@ -19,6 +21,10 @@ export interface WorkspacePort {
   // Whether the issue branch still differs from the default branch.
   hasChanges(): Promise<boolean>;
   runCheck(): Promise<CheckResult>;
+  // The output of the last check run, for the redacted summary posted on the pull request.
+  lastCheckOutput(): string;
+  // Added plus removed lines of the issue branch against the default branch. Binary files count as nothing.
+  changedLines(): Promise<number>;
   // Setup and check on the current default branch alone.
   runCheckOnDefaultBranch(): Promise<CheckResult>;
   // Returns the pushed head, or null when the lease was rejected.

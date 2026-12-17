@@ -5,7 +5,9 @@ import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import type { CliTarget, CliWorld, Settings } from "../cli.js";
+import type { CliTarget, CliWorld, Laptop, Settings } from "../cli.js";
+import { stateLedger } from "../interruptions.js";
+import { makeCopies } from "../repo-sync.js";
 import { writeFactoryGitConfig } from "../git-config.js";
 import { withLabelNames } from "../label-names.js";
 import { deleteOldLogs, restrictPermissions, writeLog } from "../logs.js";
@@ -17,6 +19,8 @@ import { realAgent } from "./agent.js";
 import { exec } from "./exec.js";
 import { realGitHub } from "./github.js";
 import { fileState, realClock, realFs, realHost, realProbes } from "./laptop.js";
+import { realRepoPort } from "./repo-sync.js";
+import { realStateRepo } from "./state-repo.js";
 import { realTargetProbes } from "./target.js";
 import { realWorkspace, show, type TargetDirs } from "./workspace.js";
 
@@ -24,6 +28,26 @@ const factoryRepo = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/
 const home = homedir();
 const factoryHome = join(home, ".software-factory");
 const STOP_FILE = "stop-requested";
+
+// Where the laptop keeps the copies of the factory's repositories, and the record of when each was synced.
+function pathsFor(targetDir: string): Paths {
+  return {
+    home,
+    factoryRepo,
+    targetDir,
+    progressCopy: join(factoryHome, "progress"),
+    skillsCopy: join(factoryHome, "skills"),
+    stateCopy: join(factoryHome, "state"),
+    syncRecord: join(factoryHome, "sync.json"),
+  };
+}
+
+function laptopParts(paths: Paths): Pick<Laptop, "copies" | "stateRepo"> {
+  return {
+    copies: makeCopies(realRepoPort(), realFs, paths, realClock),
+    stateRepo: realStateRepo(paths.stateCopy),
+  };
+}
 
 const readText = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
@@ -53,7 +77,7 @@ async function openTarget(env: Record<string, string | undefined>, path: string 
 
   const root = join(factoryHome, ...repo.split("/"));
   const dirs: TargetDirs = { root, clone: join(root, "clone"), logs: join(root, "logs"), untracked: join(root, "untracked") };
-  const paths: Paths = { home, factoryRepo, targetDir: root };
+  const paths = pathsFor(root);
   const settings: Settings = JSON.parse(readText(join(root, "settings.json")) || "{}");
   const target = realTargetProbes(repo, dirs, repo);
   // Refreshing is left to preflight, so that stop and status do not disturb a running session.
@@ -66,7 +90,9 @@ async function openTarget(env: Record<string, string | undefined>, path: string 
   return {
     fs: realFs,
     probes: realProbes(factoryRepo),
+    name: repo,
     paths,
+    ...laptopParts(paths),
     target,
     settings,
     requestStop: async () => touch(join(root, STOP_FILE)),
@@ -76,11 +102,13 @@ async function openTarget(env: Record<string, string | undefined>, path: string 
       gh,
       clock: realClock,
       state: fileState(join(root, "state.json")),
+      ledger: stateLedger(realStateRepo(paths.stateCopy), repo),
       host: realHost(repo, dirs.clone),
-      agent: realAgent(dirs, repo, { runMinutes: settings.runMinutes ?? 60, iterations }),
+      agent: realAgent(dirs, repo, { runMinutes: settings.runMinutes ?? 60, iterations, lean: settings.lean === true }),
       workspaceFor: (n) => realWorkspace(dirs, repo, n),
       redact: makeRedactor(secretValues(process.env, readUntracked(dirs.untracked))),
       ciWaitMs: (settings.ciWaitMinutes ?? 30) * 60_000,
+      reviewLines: Number.isInteger(settings.reviewLines) && settings.reviewLines! > 0 ? settings.reviewLines : undefined,
       logs: {
         deleteOld: async () => deleteOldLogs(dirs.logs, Date.now(), settings.logDays),
         raw: async (n, kind, lines) => void writeLog(dirs.logs, n, `${kind}.raw.jsonl`, `${lines.join("\n")}\n`),
@@ -117,11 +145,10 @@ export function realWorld(): CliWorld {
       }
     },
     openTarget: (path) => openTarget(env, path),
-    openLaptop: async () => ({
-      fs: realFs,
-      probes: realProbes(factoryRepo),
-      paths: { home, factoryRepo, targetDir: factoryHome },
-    }),
+    openLaptop: async () => {
+      const paths = pathsFor(factoryHome);
+      return { fs: realFs, probes: realProbes(factoryRepo), paths, ...laptopParts(paths) };
+    },
     stopEverySession: async () => touch(join(factoryHome, STOP_FILE)),
     onSignals: (path) =>
       installSignalHandlers(
